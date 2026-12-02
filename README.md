@@ -60,6 +60,8 @@ proxy-auto-tun/
 │
 ├── health/check.go             # 端到端连通性检查（真实 HTTP(S) 请求）
 │
+├── lifecycle/group.go          # context + WaitGroup 的协程组（含泄漏点名）
+│
 ├── netcfg/                     # 动态发现本机网络（无任何硬编码网段）
 │   ├── scan.go                 #   网段/网关归一化、直连策略 DirectSet
 │   ├── adapters_windows.go     #   GetAdaptersAddresses（拿到网关与 Luid）
@@ -169,7 +171,43 @@ Clash ──CONNECT──► TUN ──► 我们的 Handler ──► 127.0.0.1
 - **SOCKS5 代理**：走 `UDP ASSOCIATE`，UDP 全量中继；内网目标由 `DirectPolicy` 拦下，绝不外发。
 - **HTTP 代理**：没有 UDP 能力。`JudgeFlow` 对非 53 端口的 UDP 返回 `ActionReject`，让应用（QUIC 等）立刻失败并回退到 TCP；53 端口改写成 **DNS-over-TCP（RFC 7766）** 经 CONNECT 隧道发出。这条路比"UDP 全丢"稳得多。
 
-## 五、编译
+## 五、并发模型（协程生命周期）
+
+整个程序只有四类协程，全部挂在 `lifecycle.Group` 上：共享一个 `context`，
+登记在同一个 `WaitGroup`，退出时逐个等它真的返回。
+
+```
+                 ┌──────────────────────────────────────────┐
+                 │  main goroutine（装配 + 阻塞等状态机）     │
+                 └───────────────┬──────────────────────────┘
+                                 │ group.Go(...)
+        ┌────────────────────────┼────────────────────────┐
+        ▼                        ▼                        ▼
+  信号协程                  探测协程                  数据面协程
+  os.Interrupt → cancel    ticker 5s → statusCh       gVisor 每条连接一个
+        │                        │                        │
+        └──────────► context.Done() ◄────────────────────┘
+                                 │
+                      group.Shutdown(5s)
+                                 │
+                ┌────────────────┴─────────────────┐
+                ▼                                  ▼
+        全部返回 → 0 泄漏                 超时 → 点名未退出的协程
+```
+
+三个刻意的设计：
+
+1. **探测与决策分离。** 探测协程只负责发 HTTP 请求，结果写进容量 1 的 channel；
+   主控协程只负责消费并改路由。改路由这种危险操作永远串行，不会出现两个
+   协程同时增删路由表。channel 满时丢弃旧结论而不是阻塞发送——阻塞发送是
+   协程泄漏最常见的来源。
+2. **数据面有背压。** DNS-over-TCP 每查询一个协程，但用信号量限制在 32 个在途，
+   超过就等；连接关闭前先 `Wait()` 等在途查询收尾，避免"连接已关、协程还在写"。
+3. **关闭可验证。** `Shutdown` 超时不是静默返回，而是返回仍未退出的协程名，
+   日志里会写清是谁卡住了。`lifecycle/group_test.go` 用 20 轮创建/销毁断言
+   进程协程数不增长，这是"0 泄漏"的可执行证据。
+
+## 六、编译
 
 依赖只有 `sing-tun`（含 gVisor）与 `golang.org/x/sys`。**`with_gvisor` 标签是必须的**，否则协议栈是空壳，启动时会直接报错提示。
 
@@ -191,7 +229,7 @@ go build -tags with_gvisor -trimpath -ldflags "-s -w -H windowsgui" -o pxtw.exe 
 
 Wintun 的 `wintun.dll` 已由 `sing-tun` 通过 `go:embed` 内嵌，**不需要单独下载 DLL，也不需要装驱动**（创建适配器时才需要管理员权限）。
 
-## 六、运行
+## 七、运行
 
 ```powershell
 # 1) 先确认探测与连通性，这一步不改动任何系统设置，不需要管理员
@@ -214,19 +252,20 @@ Wintun 的 `wintun.dll` 已由 `sing-tun` 通过 `go:embed` 内嵌，**不需要
 | `-dns` | `1.1.1.1:53` | 被劫持的 DNS 查询改投到这里 |
 | `-tun` | `pxtun0` | 网卡名 |
 | `-mtu` | `1500` | 可调大到 9000 提升吞吐 |
-| `-interval` | `10s` | 健康检查周期 |
+| `-interval` | `5s` | 健康检查周期 |
 | `-timeout` | `3s` | 单个目标的超时 |
-| `-fail-threshold` | `1` | 连续失败几次判定失效（1 = 立即降级） |
+| `-fail-threshold` | `3` | 连续失败几次判定失效（3 × 5s ≈ 15s 内降级，避免抖动） |
 | `-hijack-ipv6` | `false` | 同时劫持 IPv6（TUN 无 v6 地址，等于黑洞，防泄漏） |
 | `-exclude` | 空 | 额外直连的地址或网段，逗号分隔（`10.0.0.0/8,1.2.3.4`） |
 | `-lan-direct` | `true` | 自动探测局域网网段/网关并加入直连白名单 |
 | `-dry-run` | `false` | 只探测 + 体检 |
 | `-loop-guard` | `true` | 自动排除代理进程出站地址 |
 | `-no-elevate` | `false` | 不自动提权 |
+| `-log-file` | 空 | 日志写入文件（提权后独立控制台时用） |
 
-## 七、退出与清理（三层保险）
+## 八、退出与清理（三层保险）
 
-1. **正常退出**：`Ctrl+C` → `signal.NotifyContext` 取消 → `defer` 依次执行 `撤路由 → 关网卡 → 释放看门狗`。
+1. **正常退出**：`Ctrl+C` → 信号协程调用 `context.CancelFunc` → 状态机与探测协程退出 → `group.Shutdown()` 等它们全部返回 → `defer` 依次执行 `撤路由 → 关网卡 → 释放看门狗`。第二次 `Ctrl+C` 会恢复系统默认处理（直接结束进程），由看门狗兜底。
 2. **强杀 / 崩溃**：看门狗子进程阻塞在 stdin 管道上。主进程一死，管道立刻 EOF，子进程执行 `route.CleanupTunInterface()` 删除该网卡上的全部路由后退出。
    （之所以用管道而不是轮询 PID：管道关闭由内核通知，无论进程怎么死都不会漏。）
 3. **连看门狗也死了**：`/1` 路由指向的网卡一旦失效，Windows 会自动跳过这些路由，流量回到默认路由——这是"不改默认路由"设计带来的兜底。
@@ -239,7 +278,7 @@ route delete 128.0.0.0 mask 128.0.0.0
 :: 残留的虚拟网卡可在「设备管理器 → 网络适配器」里禁用或卸载 pxtun0
 ```
 
-## 八、已知限制
+## 九、已知限制
 
 - **WinTun 需要管理员**：不改路由、不建网卡就无法全局劫持，这是系统约束。
 - **HTTP 代理没有 UDP**：QUIC / 部分游戏联机会退回 TCP；要全量 UDP 请用 SOCKS5。
@@ -249,7 +288,7 @@ route delete 128.0.0.0 mask 128.0.0.0
 - **DNS 一律劫持到 `--dns`**：路由器提供的本地域名（如 `nas.lan`）会解析失败。这类设备请用 IP 访问，或把 `--dns` 指向能做内网解析的服务器。
 - **需要内网穿透代理的少数场景**（例如必须经代理访问 `10.0.0.0/8` 的办公网），加 `--lan-direct=false` 并自行用 `--exclude` 精确放行。
 
-## 九、测试
+## 十、测试
 
 ```bash
 go test -tags with_gvisor ./...

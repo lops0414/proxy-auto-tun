@@ -47,6 +47,7 @@ type options struct {
 	dryRun     bool
 	debug      bool
 	noElevate  bool
+	logFile    string
 	loopGuard  bool
 	watchdogTo string
 }
@@ -69,13 +70,14 @@ func realMain() error {
 	flag.IntVar(&o.mtu, "mtu", 1500, "TUN 网卡 MTU")
 	flag.DurationVar(&o.interval, "interval", 5*time.Second, "健康检查间隔")
 	flag.DurationVar(&o.timeout, "timeout", 3*time.Second, "单个健康检查目标超时")
-	flag.IntVar(&o.threshold, "fail-threshold", 1, "连续失败多少次判定代理失效（1=立即降级）")
+	flag.IntVar(&o.threshold, "fail-threshold", 3, "连续失败多少次判定代理失效（1=立即降级）")
 	flag.BoolVar(&o.hijackIPv6, "hijack-ipv6", false, "同时劫持 IPv6（黑洞，防止 IPv6 泄漏）")
 	flag.StringVar(&o.excludes, "exclude", "", "额外始终直连的地址或网段，逗号分隔（如 10.0.0.0/8,1.2.3.4）")
 	flag.BoolVar(&o.lanDirect, "lan-direct", true, "自动探测局域网网段/网关并加入直连白名单（路由器/NAS/打印机不走代理）")
 	flag.BoolVar(&o.dryRun, "dry-run", false, "只做探测与连通性检查，不创建 TUN、不改路由")
 	flag.BoolVar(&o.debug, "debug", false, "输出调试日志")
 	flag.BoolVar(&o.noElevate, "no-elevate", false, "不自动申请管理员权限")
+	flag.StringVar(&o.logFile, "log-file", "", "把日志追加写入文件（提权后无控制台时使用）")
 	flag.BoolVar(&o.loopGuard, "loop-guard", true, "自动排除代理客户端出站地址，防止流量环路")
 	flag.StringVar(&o.watchdogTo, "watchdog", "", "(内部使用) 看门狗子进程模式")
 	flag.Parse()
@@ -90,6 +92,13 @@ func realMain() error {
 		level = wlog.LevelDebug
 	}
 	log := wlog.New(level)
+	if o.logFile != "" {
+		fileLog, err := wlog.NewFile(level, o.logFile)
+		if err != nil {
+			return err
+		}
+		log = fileLog
+	}
 
 	if o.dryRun {
 		return runDryRun(&o, log)

@@ -33,6 +33,16 @@ func New(level Level) *Logger {
 	return &Logger{level: level, out: os.Stdout}
 }
 
+// NewFile 把日志写到文件。提权后的进程在独立控制台里，
+// 没有这个入口就只能靠猜它到底跑到哪一步了。
+func NewFile(level Level, path string) (*Logger, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("打开日志文件 %s 失败: %w", path, err)
+	}
+	return &Logger{level: level, out: f}, nil
+}
+
 // SetLevel 调整输出级别。
 func (l *Logger) SetLevel(level Level) {
 	l.mu.Lock()
