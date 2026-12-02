@@ -183,9 +183,12 @@ func realMain() error {
 	}
 
 	// 实验开关：engine.json 存在时，pxt 作为高权限 supervisor 拉起 sing-box。
-	// 双击（Explorer 拉起）优先走原来的托盘模式：引擎 supervisor 没有托盘，
-	// 双击必须至少让用户看到图标；计划任务/CLI 仍走 fake-IP 引擎。
-	if spec, ok := loadEngineSpec(); ok {
+	// 发布版内嵌引擎：没有 engine.json 时自动释放内嵌 sing-box 并启用 fake-IP。
+	spec, hasEngine := loadEngineSpec()
+	if !hasEngine {
+		spec, hasEngine = bundledEngineSpec()
+	}
+	if hasEngine {
 		if trayMode {
 			if n, kerr := takeoverOtherInstances(); kerr == nil && n > 0 {
 				log.Infof("已接管 %d 个旧 pxt 实例", n)

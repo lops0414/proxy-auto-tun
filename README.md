@@ -317,6 +317,22 @@ go build -tags with_gvisor -trimpath -ldflags "-s -w -H windowsgui" -o pxt.exe .
 > CLI 模式由程序启动时 `AttachConsole(父终端)` 恢复输出。
 > 若改成控制台子系统，双击就会闪一个黑框（虽然程序会立刻隐藏）。
 
+### 单文件发布：内嵌 sing-box
+
+发布版把 sing-box 引擎嵌进 `pxt.exe`，用户只下载一个文件：
+
+```powershell
+# 1) 准备引擎（CI 会自动下载）
+Copy-Item support/engine/sing-box.exe app/cmd/sing-box.exe
+
+# 2) 带 bundle_engine 构建
+go build -tags "with_gvisor bundle_engine" -trimpath -ldflags "-s -w -H windowsgui" -o pxt.exe ./app/cmd
+```
+
+首次启动会把内嵌引擎释放到 `%LOCALAPPDATA%\proxy-auto-tun\engine\sing-box.exe`，
+之后直接复用；`engine.json` 仍可作为外部引擎的覆盖配置。GitHub Actions 的
+`build-release` 工作流就是按这个方式构建并发布单个 `pxt.exe`。
+
 ### exe 里的资源：UAC 清单 + 应用图标
 
 `app/cmd/app.manifest`（`requireAdministrator` + `PerMonitorV2` DPI）与 `app/cmd/app.ico` 由
