@@ -1,0 +1,17 @@
+# 构建产物
+/pxt.exe
+/pxtw.exe
+*.exe
+/dist/
+
+# 本地运行日志与临时文件
+*.log
+/bench-tmp/
+/tmp/
+
+# 编辑器
+.idea/
+.vscode/
+
+# WorkBuddy 项目数据（非代码）
+.workbuddy/
