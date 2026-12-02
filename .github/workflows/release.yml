@@ -62,8 +62,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
-          files: |
-            pxt.exe
-            pxt.exe.sha256
+          files: pxt.exe
           generate_release_notes: true
           fail_on_unmatched_files: true
