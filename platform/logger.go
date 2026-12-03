@@ -1,6 +1,6 @@
 // Package wlog 提供一个极简的带级别日志器。
 //
-// 它同时实现了 sing-box 的 logger.Logger 接口（Trace/Debug/...
+// 它同时实现了 sing-tun 的 logger.Logger 接口（Trace/Debug/...
 // 变参版本），因此可以直接传给 sing-tun，无需额外适配层。
 package platform
 

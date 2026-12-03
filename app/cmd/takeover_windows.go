@@ -32,7 +32,7 @@ func takeoverOtherInstances() (int, error) {
 			continue
 		}
 		name := strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))
-		if name != "sing-box.exe" && (!strings.HasPrefix(name, "pxt") || !strings.HasSuffix(name, ".exe")) {
+		if !strings.HasPrefix(name, "pxt") || !strings.HasSuffix(name, ".exe") {
 			continue
 		}
 		h, oerr := windows.OpenProcess(windows.PROCESS_TERMINATE, false, entry.ProcessID)

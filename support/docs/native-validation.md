@@ -90,4 +90,12 @@ Start-Sleep -Seconds 3
 ```
 
 这两项必须由用户在有心理准备时执行，不能由 Agent 在模型长连接活跃时自行中断。
+## 依赖与产物审计
 
+```text
+go list -deps -tags with_gvisor ./app/cmd
+=> 无 sing-box 依赖
+
+dist/pxt-native.exe: 12,086,784 bytes
+SHA256: BA3A4BC02FF54E819EDDBA13D64B67820308F45B0FD504A3AE587568D6D72E85
+```
