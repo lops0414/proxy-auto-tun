@@ -225,6 +225,19 @@ git push origin v1.0.0
 
 GitLab → GitHub 的 mirror 需要同步 **tags**，否则 GitHub 不会收到 tag 推送。
 
+### 回滚
+
+`support/rollback/pxt-bundled.exe` 是移除引擎源码前保留的、带内嵌引擎的完整二进制。
+需要回滚时：
+
+```powershell
+Copy-Item support\rollback\pxt-bundled.exe pxt.exe -Force
+schtasks /End /TN proxy-auto-tun
+schtasks /Run /TN proxy-auto-tun
+```
+
+回滚后仍只读上游系统代理设置；不要改提供商端口。
+
 ## 四、运行
 
 ### 双击 / 托盘
