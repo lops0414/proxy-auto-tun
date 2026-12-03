@@ -229,8 +229,14 @@ func realMain() error {
 			var derr error
 			px, snap, derr = detect()
 			if derr != nil {
-				log.Warnf("启动时未发现上游: %v；进入等待，出现监听端口后自动探测", derr)
-				px, snap = nil, nil
+				if fb, ok := app.SystemProxyFallback(); ok {
+					px = fb
+					snap, _ = netstack.Scan(o.tunName)
+					log.Warnf("上游暂未监听，使用只读系统代理地址预建 TUN: %s（恢复后不再重建网卡）", px.Describe())
+				} else {
+					log.Warnf("启动时未发现上游: %v；进入等待，出现监听端口后自动探测", derr)
+					px, snap = nil, nil
+				}
 			} else {
 				log.Infof("引擎上游: %s", px.Describe())
 			}
