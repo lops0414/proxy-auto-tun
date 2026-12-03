@@ -1,0 +1,64 @@
+# native 数据面验证记录
+
+本文件记录 C 方案（原生 Go 数据面）的实测结果，不能替代未完成项。
+
+## 环境
+
+- Windows，pxt 以计划任务运行；
+- 上游由提供商管理，pxt 只读系统代理地址；
+- native 构建：`go build -tags with_gvisor`；
+- 运行时无 `sing-box` 进程。
+
+## 已实测
+
+### 并发短连接
+
+```text
+example:  40/40 200
+opencode: 20/20 404
+```
+
+### 长连接
+
+```text
+long=200 bytes=5000000 time=24.278590s
+```
+
+限速 5MB HTTPS 下载，持续约 24 秒，无中途重置。
+
+### 域名保留
+
+```text
+tcp 域名保留: 172.66.147.243 -> example.com
+tcp 域名保留: 104.18.11.66   -> opencode.ai
+tcp 域名保留: 20.205.243.166 -> github.com
+```
+
+系统 DNS 返回真实 IP；TUN 通过 TLS SNI / HTTP Host 保留域名。
+
+### 测速
+
+```text
+git clone: 49.35 MB / 8.08s = 6.11 MB/s
+go mod:    289.08 MB / 31.64s = 9.14 MB/s
+```
+
+### 回归
+
+```text
+go test ./...   全部通过
+go vet ./...    无输出
+```
+
+### 回滚
+
+`support/rollback/pxt-bundled.exe` 保留；按 README 回滚步骤覆盖 `pxt.exe` 并重启计划任务。
+
+## 未实测 / 已知限制
+
+- pxt 停止/强杀后的路由、网卡清理未做破坏性实测；
+- 上游端口真实暂停/恢复未实测；
+- 系统 DNS 真实 IP 的 UDP/QUIC 仍无域名；
+- IPv6 没有纳入 TUN 接管；
+- ECH、直接 IP、非 TLS/HTTP 流量没有域名可还原；
+- TUN 启停/端口切换会重置在途连接，这是生命周期瞬断，不是扫描。
