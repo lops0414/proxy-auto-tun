@@ -191,6 +191,13 @@ func newSession(parent context.Context, cfg Config) (*session, error) {
 
 	policy := netstack.NewDirectSet(direct)
 	handler := netstack.NewHandler(px, cfg.DNS, localDNS, log, policy)
+	// 原生数据面：公网域名走 fake-IP，出站前还原域名交给上游。
+	fakeIP := netstack.NewFakeIP(netip.MustParsePrefix("198.18.0.0/16"))
+	handler.SetFakeIP(fakeIP)
+	if snap != nil && snap.Primary != nil {
+		handler.SetDirectDNS(snap.Primary.Index, snap.Primary.Prefix.Addr())
+	}
+	log.Infof("原生 fake-IP 已启用: 198.18.0.0/16（TUN 地址 198.18.0.1）")
 
 	// 4) 创建并启动 TUN 网卡。
 	//

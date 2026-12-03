@@ -98,10 +98,10 @@ pxt 只管理属于自己的资源：
 - **目标**：pxt 自己拥有 TUN、DNS、fake-IP、路由和上游转发，不依赖 sing-box
       运行时；sing-box 只允许作为迁移期回滚路径，验证完成后移除；
 - **数据面**：`netstack` 使用 sing-tun/gVisor 作为 TUN 库，但不得调用/启动 sing-box；
-- **域名保留**：公网域名必须通过 fake-IP（198.18.0.0/15）保留域名，
-      出站以域名交给上游，不能用真实 IP 替代；
-- **DNS**：pxt 负责 fake-IP DNS；`.lan/.local` 保留本地解析；
-      系统 DNS 劫持与本地查询直连必须同时成立，不能靠改系统 DNS 规避；
+- **域名保留**：公网域名必须通过 fake-IP（198.18.0.0/15）
+      或 TLS SNI / HTTP Host 嗅探保留，出站以域名交给上游，不能用真实 IP 替代；
+- **DNS**：系统 DNS 不强制修改；pxt 提供 fake-IP DNS，`.lan/.local` 保留本地解析；
+      SNI/Host 嗅探是系统 DNS 仍返回真实 IP 时的合法域名保留路径；
 - **上游**：SOCKS5/HTTP 动态探测，端口不写死；保持只读提供商设置；
 - **路由**：TUN 接管 + 上游出站环路防护 + 退出清理；
 - **可回滚**：native 与 bundled 引擎通过显式开关切换，默认切换前必须通过

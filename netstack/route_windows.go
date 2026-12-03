@@ -376,6 +376,7 @@ func (m *windowsManager) Activate() error {
 	if m.cfg.HijackIPv6 {
 		prefixes = append(prefixes, PrefixIPv6Low, PrefixIPv6High)
 	}
+	prefixes = append(prefixes, m.cfg.TunRoutes...)
 
 	// 先排除代理服务器与局域网：避免代理自身被劫持导致环路，
 	// 也保证访问路由器/NAS/打印机时绝不进代理。
@@ -440,6 +441,20 @@ func (m *windowsManager) Deactivate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (m *windowsManager) AddTunRoute(prefix netip.Prefix) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !prefix.IsValid() {
+		return nil
+	}
+	prefix = prefix.Masked()
+	if err := addRoute(prefix, netip.Addr{}, m.tunLuid, m.tunIfIdx, 0); err != nil {
+		return err
+	}
+	m.added = append(m.added, prefix)
+	return nil
 }
 
 func (m *windowsManager) AddExclude(addr netip.Addr) error {

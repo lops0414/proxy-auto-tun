@@ -75,6 +75,7 @@ func (m *darwinManager) Activate() error {
 	if m.cfg.HijackIPv6 {
 		prefixes = append(prefixes, PrefixIPv6Low, PrefixIPv6High)
 	}
+	prefixes = append(prefixes, m.cfg.TunRoutes...)
 
 	var added []netip.Prefix
 	for _, p := range prefixes {
@@ -123,6 +124,20 @@ func (m *darwinManager) Deactivate() error {
 		m.log.Infof("路由: 已恢复系统默认路由（直连模式）")
 	}
 	return errors.Join(errs...)
+}
+
+func (m *darwinManager) AddTunRoute(prefix netip.Prefix) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !prefix.IsValid() {
+		return nil
+	}
+	prefix = prefix.Masked()
+	if _, err := run("route", "-n", "add", "-net", prefix.String(), "-interface", m.cfg.TunName); err != nil {
+		return err
+	}
+	m.added = append(m.added, prefix)
+	return nil
 }
 
 func (m *darwinManager) AddExclude(addr netip.Addr) error {

@@ -15,6 +15,7 @@ type fakeRoutes struct {
 
 func (f *fakeRoutes) Activate() error                     { f.activated++; return nil }
 func (f *fakeRoutes) Deactivate() error                   { f.deactivated++; return nil }
+func (f *fakeRoutes) AddTunRoute(netip.Prefix) error      { return nil }
 func (f *fakeRoutes) AddExclude(netip.Addr) error         { return nil }
 func (f *fakeRoutes) AddExcludePrefix(netip.Prefix) error { return nil }
 func (f *fakeRoutes) Close() error                        { return f.Deactivate() }

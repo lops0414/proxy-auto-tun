@@ -27,6 +27,8 @@ type RouteManager interface {
 	Activate() error
 	// Deactivate 删除劫持路由，流量回到系统默认路径。
 	Deactivate() error
+	// AddTunRoute 把指定前缀路由到 TUN（用于 DNS 劫持等）。
+	AddTunRoute(prefix netip.Prefix) error
 	// AddExclude 让某个目标地址（通常是代理服务器自身）始终走物理网卡，
 	// 否则代理客户端的出站连接会被自己的 TUN 抓回来形成环路。
 	AddExclude(addr netip.Addr) error
@@ -47,6 +49,8 @@ type RouteConfig struct {
 	ExcludePrefixes []netip.Prefix
 	// HijackIPv6 是否同时劫持 IPv6。开启后 IPv6 流量会被黑洞（TUN 无 v6 地址），
 	// 从而避免 IPv6 泄漏。
+	// TunRoutes 额外写入 TUN 的精确路由（如 DNS 服务器 /32）。
+	TunRoutes  []netip.Prefix
 	HijackIPv6 bool
 	Logger     *platform.Logger
 }

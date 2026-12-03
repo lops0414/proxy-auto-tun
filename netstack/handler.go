@@ -42,8 +42,10 @@ type Handler struct {
 	// localDNS 局域网 DNS（通常是路由器），用于本地域名与国内域名直连解析。
 	localDNS netip.AddrPort
 
-	direct DirectPolicy
-	fakeIP *FakeIP
+	direct        DirectPolicy
+	fakeIP        *FakeIP
+	directIfIndex uint32
+	directSource  netip.Addr
 
 	udpOK  bool
 	udpTTL time.Duration
@@ -73,6 +75,12 @@ func NewHandler(dialer proxy.Dialer, dnsOverride, localDNS netip.AddrPort, log *
 
 // SetFakeIP 开启 fake-IP 域名保留；nil 表示使用真实 IP + DNS 竞速。
 func (h *Handler) SetFakeIP(f *FakeIP) { h.fakeIP = f }
+
+// SetDirectDNS 指定本地 DNS 查询必须绕开 TUN 的物理接口与源地址。
+func (h *Handler) SetDirectDNS(ifIndex uint32, source netip.Addr) {
+	h.directIfIndex = ifIndex
+	h.directSource = source
+}
 
 // isDirect 命中局域网/回环/链路本地等必须直连的目标。
 func (h *Handler) isDirect(addr netip.Addr) bool {

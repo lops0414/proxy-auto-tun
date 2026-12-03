@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"net"
 	"net/netip"
 	"strings"
 	"time"
@@ -208,8 +207,7 @@ func (h *Handler) resolveDNS(ctx context.Context, name string, original netip.Ad
 // queryDNSDirectUDP 直接向局域网 DNS 发一条 UDP 查询。
 // 这条路径不经过代理；局域网 /24 比 TUN 的 /1 更精确，天然直连。
 func (h *Handler) queryDNSDirectUDP(ctx context.Context, target netip.AddrPort, query []byte) ([]byte, error) {
-	d := net.Dialer{Timeout: 3 * time.Second}
-	conn, err := d.DialContext(ctx, "udp", target.String())
+	conn, err := dialDirectUDP(ctx, target, h.directIfIndex, h.directSource)
 	if err != nil {
 		return nil, err
 	}

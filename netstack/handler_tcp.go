@@ -27,12 +27,14 @@ func (h *Handler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 
 	target := destination.String()
 	viaProxy := !h.isDirect(destination.Addr)
+	fakeMapped := false
 
 	// fake-IP：把假地址还原成原始域名，出站交给上游时保留域名。
 	if h.fakeIP != nil {
 		if domain, ok := h.fakeIP.Reverse(destination.Addr); ok {
 			target = net.JoinHostPort(domain, strconv.Itoa(int(destination.Port)))
 			viaProxy = true
+			fakeMapped = true
 		}
 	}
 
@@ -41,12 +43,33 @@ func (h *Handler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 			defer onClose(nil)
 		}
 
+		// 系统 DNS 返回真实 IP 时，用 TLS SNI / HTTP Host 保留域名。
+		var first []byte
+		if viaProxy && !fakeMapped {
+			_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+			buf := make([]byte, 4096)
+			n, _ := conn.Read(buf)
+			_ = conn.SetReadDeadline(time.Time{})
+			if n > 0 {
+				first = append([]byte(nil), buf[:n]...)
+				if domain := sniffDomain(first); domain != "" {
+					target = net.JoinHostPort(domain, strconv.Itoa(int(destination.Port)))
+					h.log.Infof("tcp 域名保留: %s -> %s", destination.Addr, domain)
+				}
+			}
+		}
+
 		var (
 			upstream net.Conn
 			err      error
 		)
 		if viaProxy {
 			upstream, err = h.dialer.DialContext(ctx, "tcp", target)
+			if err != nil && !fakeMapped && target != destination.String() {
+				// 域名拨号失败时退回真实 IP，至少保证可达性。
+				target = destination.String()
+				upstream, err = h.dialer.DialContext(ctx, "tcp", target)
+			}
 		} else {
 			d := &net.Dialer{Timeout: directDialTimeout}
 			upstream, err = d.DialContext(ctx, "tcp", target)
@@ -55,6 +78,13 @@ func (h *Handler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 			h.log.Debugf("tcp %s -> %s 失败(proxy=%v): %v", source, target, viaProxy, err)
 			_ = conn.Close()
 			return
+		}
+		if len(first) > 0 {
+			if _, werr := upstream.Write(first); werr != nil {
+				_ = upstream.Close()
+				_ = conn.Close()
+				return
+			}
 		}
 		if viaProxy {
 			h.log.Debugf("tcp %s -> %s", source, target)
