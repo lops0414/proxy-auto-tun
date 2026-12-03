@@ -71,10 +71,18 @@ func (c *socks5UDPConn) WriteTo(p []byte, dest netip.AddrPort) error {
 	if !dest.IsValid() {
 		return errors.New("socks5: invalid udp destination")
 	}
+	return c.WriteToHost(p, dest.Addr().String(), dest.Port())
+}
+
+// WriteToHost 用域名作为 SOCKS5 UDP 目标，保留上游白名单所需的域名。
+func (c *socks5UDPConn) WriteToHost(p []byte, host string, port uint16) error {
+	if host == "" || port == 0 {
+		return errors.New("socks5: invalid udp destination")
+	}
 	header := make([]byte, 0, 22)
 	header = append(header, 0x00, 0x00, 0x00) // RSV RSV FRAG
 	var err error
-	header, err = appendSocksAddr(header, dest.Addr().String(), dest.Port())
+	header, err = appendSocksAddr(header, host, port)
 	if err != nil {
 		return err
 	}

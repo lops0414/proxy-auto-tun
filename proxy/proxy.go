@@ -33,6 +33,8 @@ var (
 // 一个关联可承载多个目标地址，因此 WriteTo 必须显式携带目标。
 type UDPConn interface {
 	WriteTo(p []byte, dest netip.AddrPort) error
+	// WriteToHost 允许以域名作为 UDP 目标（SOCKS5 ATYP=3）。
+	WriteToHost(p []byte, host string, port uint16) error
 	ReadFrom(p []byte) (int, netip.AddrPort, error)
 	SetReadDeadline(t time.Time) error
 	Close() error

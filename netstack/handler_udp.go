@@ -105,7 +105,15 @@ func (h *Handler) relayUDP(ctx context.Context, conn N.PacketConn, source M.Sock
 		}
 
 		payload := b.Bytes()
-		err = upstream.WriteTo(payload, original)
+		if h.fakeIP != nil {
+			if domain, ok := h.fakeIP.Reverse(original.Addr()); ok {
+				err = upstream.WriteToHost(payload, domain, original.Port())
+			} else {
+				err = upstream.WriteTo(payload, original)
+			}
+		} else {
+			err = upstream.WriteTo(payload, original)
+		}
 		b.Release()
 		if err != nil {
 			h.log.Debugf("udp %s -> %s 发送失败: %v", source, original, err)
