@@ -96,6 +96,42 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 上游恢复时只恢复连接，不再重建网卡。这样模型请求不会正好撞上 TUN 创建/路由切换。
 
 这只读取系统代理地址，不修改提供商设置；地址也不是硬编码。
+### TUN 启停瞬断：根因与最佳实践
+
+本机实测时间线：
+
+```text
+01:06:22  sing-box / TUN 启动
+01:07     模型请求 Connection error
+01:xx     停止 pxt 数据面后，直连恢复
+```
+
+同时，模型端点经 TUN 访问本身是通的（返回 404，说明 TLS/HTTP 链路正常），
+`TIME_WAIT` 也没有在那一刻打满。因此这次断流不是扫描、不是域名白名单，
+而是 **TUN 创建/路由切换时，在途连接被网络栈重置**。
+
+公开资料也支持这个结论：
+
+- sing-box TUN 的 `auto_route` 会安装路由和规则；`route.auto_detect_interface`
+  用于把出站绑定到物理网卡、避免 TUN 回环；
+- mihomo PR #2978 在重连逻辑中明确写明：
+  “Existing connections can still be interrupted during the reconnect.”
+
+**硬性最佳实践：**
+
+1. **保持 pxt/TUN 常驻**，不要在模型请求、SSH、长连接下载进行中启停或重建 TUN；
+2. 上游暂时不可用时，pxt 先用**只读系统代理地址预建 TUN**；
+   上游恢复时只恢复连接，**不重建网卡/路由**；
+3. 必须在长连接活跃时重启 TUN 的，先明确告知会重置在途连接，让客户端重试；
+4. 不要把 TUN 启停瞬断误判成端口扫描；扫描已改为监听表事件驱动；
+5. 禁止 relay/本地热转发，避免用“零重启”换来更严重的端口耗尽。
+
+参考：
+
+- <https://sing-box.sagernet.org/configuration/inbound/tun/>
+- <https://sing-box.sagernet.org/configuration/route/>
+- <https://github.com/MetaCubeX/mihomo/pull/2978>
+
 ### 为什么不做本地热转发（硬性禁止）
 
 曾经尝试让 sing-box 先连 pxt 的本地转发端口，以便上游换端口时不重启 TUN；
