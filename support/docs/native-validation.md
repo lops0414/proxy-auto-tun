@@ -11,6 +11,23 @@
 
 ## 已实测
 
+### 停止清理回归
+
+```text
+proxy_before ProxyEnable=1 ProxyServer=127.0.0.1:57777
+pxt stopping: {"ok":true}
+OK: pxtun0 absent
+OK: no /1 routes on pxtun0
+OK: no pxt process
+cleanup check: OK
+pxt running: {"ok":true,"pid":26788}
+example=200
+git github: 正常
+proxy_after ProxyEnable=1 ProxyServer=127.0.0.1:57777
+```
+
+停止后 TUN、路由、进程都清理干净；重启后数据面恢复，系统代理未被修改。
+
 ### 并发短连接
 
 ```text
@@ -58,7 +75,7 @@ go vet ./...    无输出
 
 ## 未实测 / 已知限制
 
-- pxt 停止/强杀后的路由、网卡清理未做破坏性实测；
+- pxt 停止/强杀后的路由、网卡清理：正常 stop 已实测通过；**强杀**仍未实测；
 - 上游端口真实暂停/恢复未实测；
 - 系统 DNS 真实 IP 的 UDP/QUIC 仍无域名；
 - IPv6 没有纳入 TUN 接管；
