@@ -183,6 +183,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\support\scripts\pxt-ctl.ps
 `pxt-ctl.ps1` 读取 `%LOCALAPPDATA%\proxy-auto-tun\control.json`，通过本地 token 控制口请求退出/探活；
 停止仍走正常清理流程，不需要再次提权。
 
+### 日志位置
+
+日志与运行文件都在：
+
+```text
+%LOCALAPPDATA%\proxy-auto-tun\
+├── tray.log              # pxt 自身日志（任务/托盘）
+├── singbox.log           # sing-box 引擎日志
+├── engine.generated.json # 运行时生成的 fake-IP 配置
+└── control.json          # 运行中才有，本地 IPC 端点
+```
+
+托盘右键菜单里的 **查看日志** 会直接在资源管理器里定位 `tray.log`（没有则打开日志目录）。
+
 ### 常用参数
 
 | 参数 | 说明 |

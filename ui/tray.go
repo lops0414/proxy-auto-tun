@@ -112,6 +112,12 @@ func (u *UI) buildMenu() {
 	u.itemProxy.SetDisabled(true)
 
 	u.menu.AddSeparator()
+	u.menu.Add("查看日志", func() {
+		if err := platform.OpenLogs(); err != nil && u.log != nil {
+			u.log.Warnf("打开日志失败: %v", err)
+		}
+	})
+	u.menu.AddSeparator()
 	u.menu.Add("退出", u.Quit)
 }
 

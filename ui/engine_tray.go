@@ -25,6 +25,12 @@ func RunEngineTray(log *platform.Logger, isRunning func() bool, onStart, onStop,
 	itemStatus := menu.Add("状态：启动中", nil)
 	itemStatus.SetDisabled(true)
 	menu.AddSeparator()
+	menu.Add("查看日志", func() {
+		if err := platform.OpenLogs(); err != nil && log != nil {
+			log.Warnf("打开日志失败: %v", err)
+		}
+	})
+	menu.AddSeparator()
 	menu.Add("退出", onQuit)
 
 	tray.SetMenu(menu).SetAppName("proxy-auto-tun").Show()
