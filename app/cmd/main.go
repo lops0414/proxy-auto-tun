@@ -229,9 +229,11 @@ func realMain() error {
 			var derr error
 			px, snap, derr = detect()
 			if derr != nil {
-				return fmt.Errorf("探测上游代理失败: %w", derr)
+				log.Warnf("启动时未发现上游: %v；进入等待，出现监听端口后自动探测", derr)
+				px, snap = nil, nil
+			} else {
+				log.Infof("引擎上游: %s", px.Describe())
 			}
-			log.Infof("引擎上游: %s", px.Describe())
 		}
 
 		return runEngineSupervisor(spec, px, snap, o.tunName, o.mtu, log, detect, trayMode)

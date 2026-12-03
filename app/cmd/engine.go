@@ -185,14 +185,19 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 		)
 	}
 
-	if err := start(px, snap); err != nil {
-		return err
+	if px != nil {
+		if err := start(px, snap); err != nil {
+			return err
+		}
+	} else {
+		log.Warnf("启动时没有可用上游，进入等待；发现监听端口后自动探测")
 	}
 
 	baseline := listeningSet()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	lastNotice := time.Time{}
+	missing := false
 	var (
 		lastProbe   uint16
 		lastProbeAt time.Time
@@ -242,7 +247,40 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 			current, currentSnap = np, ns
 			baseline = listeningSet()
 		case <-ticker.C:
-			if !running.Load() || !spec.Generate || current == nil {
+			if !running.Load() || !spec.Generate {
+				if current == nil && spec.Generate && detect != nil {
+					ports, err := netstack.ListeningPorts()
+					if err != nil {
+						continue
+					}
+					set := make(map[uint16]struct{}, len(ports))
+					for _, p := range ports {
+						set[p] = struct{}{}
+					}
+					candidate := pickNewUpstreamPort(0, baseline, set)
+					if candidate == 0 {
+						if time.Since(lastNotice) > time.Minute {
+							log.Warnf("等待上游出现：暂未发现唯一新监听端口")
+							lastNotice = time.Now()
+						}
+						continue
+					}
+					if candidate == lastProbe && time.Since(lastProbeAt) < 60*time.Second {
+						continue
+					}
+					lastProbe = candidate
+					lastProbeAt = time.Now()
+					log.Infof("发现候选上游端口 %d，开始探测", candidate)
+					p, s, derr := detect()
+					if derr == nil && p != nil {
+						current, currentSnap = p, s
+						if err := start(p, s); err != nil {
+							log.Warnf("发现上游后启动失败: %v", err)
+						} else {
+							baseline = listeningSet()
+						}
+					}
+				}
 				continue
 			}
 			ports, err := netstack.ListeningPorts()
@@ -254,7 +292,15 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 				set[p] = struct{}{}
 			}
 			if _, ok := set[current.Port]; ok {
+				if missing {
+					log.Infof("上游端口已恢复: %s", current.Addr())
+					missing = false
+				}
 				continue
+			}
+			if !missing {
+				log.Warnf("上游端口消失: %s，等待端口事件", current.Addr())
+				missing = true
 			}
 
 			candidate := pickNewUpstreamPort(current.Port, baseline, set)
@@ -290,6 +336,7 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 			}
 			current = np
 			baseline[candidate] = struct{}{}
+			missing = false
 		}
 	}
 }
