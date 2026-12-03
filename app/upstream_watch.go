@@ -24,12 +24,9 @@ func (c *Controller) watchUpstream() {
 		return // 当前端口还活着，不做任何探测。
 	}
 
-	candidate, ok := uniqueNewPort(listeners, c.baseline)
+	candidate, ok := decideCandidate(current, listeners, c.baseline, c.lastProbe, time.Now())
 	if !ok {
-		return // 没有唯一候选：不猜、不全端口扫描。
-	}
-	if last, ok := c.lastProbe[candidate]; ok && time.Since(last) < 60*time.Second {
-		return
+		return // 没有唯一候选或仍在冷却：不猜、不全端口扫描。
 	}
 	c.lastProbe[candidate] = time.Now()
 
@@ -111,4 +108,19 @@ func uniqueNewPort(listeners []uint16, baseline map[uint16]struct{}) (uint16, bo
 		return 0, false
 	}
 	return candidates[0], true
+}
+
+// decideCandidate 只做纯决策：当前端口消失、恰好一个基线外候选、且不在冷却期。
+func decideCandidate(current uint16, listeners []uint16, baseline map[uint16]struct{}, lastProbe map[uint16]time.Time, now time.Time) (uint16, bool) {
+	if hasPort(listeners, current) {
+		return 0, false
+	}
+	candidate, ok := uniqueNewPort(listeners, baseline)
+	if !ok {
+		return 0, false
+	}
+	if last, seen := lastProbe[candidate]; seen && now.Sub(last) < 60*time.Second {
+		return 0, false
+	}
+	return candidate, true
 }
