@@ -64,3 +64,30 @@ go vet ./...    无输出
 - IPv6 没有纳入 TUN 接管；
 - ECH、直接 IP、非 TLS/HTTP 流量没有域名可还原；
 - TUN 启停/端口切换会重置在途连接，这是生命周期瞬断，不是扫描。
+
+## 待执行验收（会在断开当前模型连接时进行）
+
+```powershell
+# 1. 正常停止并检查清理
+.\support\scripts\pxt-ctl.ps1 stop
+.\support\scripts\pxt-cleanup-check.ps1 -RequireStopped
+
+# 2. 重新启动并确认劫持恢复
+.\support\scripts\pxt-ctl.ps1 start
+.\support\scripts\pxt-ctl.ps1 status
+
+# 3. 上游端口暂停/恢复（由用户在提供商侧操作）
+#    先暂停上游，确认 pxt 不崩溃、TUN 仍在；
+#    恢复后确认健康检查自动回到劫持模式。
+```
+
+强杀清理：
+
+```powershell
+Stop-Process -Name pxt -Force
+Start-Sleep -Seconds 3
+.\support\scripts\pxt-cleanup-check.ps1 -RequireStopped
+```
+
+这两项必须由用户在有心理准备时执行，不能由 Agent 在模型长连接活跃时自行中断。
+
