@@ -8,6 +8,23 @@ Windows 下的 TUN 透明代理客户端。自动探测本机上游代理，用 
 同时支持命令行（CLI）与系统托盘（GUI）。浏览器继续走上游提供商管理的系统代理，
 pxt 不修改系统代理、不修改上游端口。
 
+### 「自主可控」的准确边界
+
+**已经做到的：**
+
+- 移除 sing-box 运行时：源码、内嵌 `sing-box.exe`、Release 下载/释放步骤全部删除；
+- `go list -deps -tags with_gvisor ./app/cmd` 的依赖图里没有 `sing-box`；
+- TUN 生命周期、fake-IP、SNI/Host 嗅探、SOCKS5/HTTP 上游、路由、清理、watchdog
+  全部由 pxt 自己的代码控制，不再是一个外部黑盒进程。
+
+**仍然存在的第三方依赖：**
+
+- TUN 设备与用户态协议栈使用 `sing-tun` / gVisor 库；
+- 它们不是 sing-box 的 inbound，但仍是第三方 Go 库。
+
+所以准确说法是：**已去掉 sing-box 运行时，数据面自主可控；不是“零第三方依赖/从零实现 TCP/IP”。**
+
+
 ## 一、当前架构
 
 ```text
@@ -32,7 +49,7 @@ pxt 不修改系统代理、不修改上游端口。
 上游按**域名白名单**决定出口。TUN 如果只把真实 IP 交给上游，上游看不到域名，白名单无法匹配。
 因此原生数据面同时支持两条路径：
 
-- 显式向 TUN DNS 查询时，公网域名返回 `198.18.0.0/15` 内的 fake-IP，TUN 出站前还原域名；
+- 显式向 TUN DNS 查询时，公网域名返回 `198.18.0.0/16` 内的 fake-IP，TUN 出站前还原域名；
 - 系统 DNS 仍返回真实 IP 时，用 **TLS ClientHello SNI / HTTP Host** 还原域名；
 - 两条路径最终都以**域名**交给上游；
 - `.lan` / `.local` 保留本地 DNS 解析，不走 fake-IP。
@@ -66,7 +83,7 @@ pxt 的 TUN 负责其他不吃系统代理的程序。这是刻意的共存设�
                 │
                 ▼
         选择唯一新候选
-        （基线之外唯一新增监听端口；否则唯一常见代理端口）
+        （基线之外唯一新增监听端口；没有唯一候选就不切换）
                 │
                 ▼
         只对该候选做一次最小协议验证
@@ -94,10 +111,13 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 这只读取系统代理地址，不修改提供商设置；地址也不是硬编码。
 ### TUN 启停瞬断：根因与最佳实践
 
+以下时间线是迁移前、仍由 sing-box 提供 TUN 时的历史现象，用于解释为什么 pxt 现在坚持
+“预建 TUN、恢复不重建”：
+
 本机实测时间线：
 
 ```text
-01:06:22  sing-box / TUN 启动
+01:06:22  （迁移前）sing-box / TUN 启动
 01:07     模型请求 Connection error
 01:xx     停止 pxt 数据面后，直连恢复
 ```
@@ -153,7 +173,7 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 只通过缓存、监听端口枚举、端口事件驱动、候选者探测和子进程自动重启来减少影响；
 任何“零重启切换”方案都必须先证明不会增加每流本地连接数，并取得明确同意。
 
-native 数据面异常退出时，controller 会清理并重建 TUN。
+正常 stop 和强杀清理均已实测；异常退出由 watchdog 兜底，但 watchdog 自身失败时仍可能残留，需要管理员检查。
 
 扫描使用 goroutine 并行，启动日志会打印 `GOMAXPROCS` / `NumCPU`。
 
@@ -322,7 +342,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\support\scripts\pxt-ctl.ps
 - 不停止 pxt 的 TUN；
 - **禁止 relay / 本地热转发**，避免 TIME_WAIT 翻倍和端口耗尽；
 - 不使用 chnroute / geoip / 域名集来替上游判断国内外；
-- 只管理 pxt 自己的 TUN、路由、控制口、日志、`engine.json`。
+- 只管理 pxt 自己的 TUN、路由、控制口、日志和上游指向。
 
 ## 六、测试
 
@@ -332,10 +352,37 @@ go vet ./...
 go build -tags with_gvisor ./...
 ```
 
-## 七、已知限制
+## 七、验证摘要
+
+### 已验证
+
+```text
+go test ./...                         通过
+go vet ./...                          无输出
+example.com 并发 40 次                40/40 200
+opencode.ai/inference/go 并发 20 次   20/20 404（链路可达）
+5MB HTTPS 限速长连接                  200 / 24.28s
+git clone                             49.35 MB / 8.08s
+go mod                                289 MB / 31.64s
+pip / npm                             成功
+正常 stop 清理                        pxtun0、/1 路由、进程全部清除
+强杀清理                              pxtun0、/1 路由、进程全部清除
+上游同端口暂停 38 秒                  pxt 不崩溃、TUN 保持
+上游恢复                              同一 PID / ifIndex，路由恢复，example 200
+```
+
+### 未验证 / 不可验证
+
+- 提供商不提供端口设置，**换新端口**的真实链路无法人为制造；
+  候选切换决策由 `decideCandidate` / `uniqueNewPort` 单测覆盖；
+- 系统 DNS 返回真实 IP 的 UDP/QUIC 没有域名可还原；
+- IPv6 未纳入 TUN 接管；
+- ECH、直接 IP、非 TLS/HTTP 流量没有域名可还原。
+
+## 八、已知限制
 
 - 上游按域名白名单决定能否出网；被上游拒绝的域名，TUN 和浏览器都会受影响，pxt 不绕过该策略。
 - 直接写死 IP、不做 DNS 的应用没有域名可还原，只能按 IP 走上游。
 - 浏览器继续使用系统代理，不经过 pxt TUN；这是当前明确的共存方案。
 - 系统 DNS 返回真实 IP 时依赖 TLS SNI / HTTP Host 嗅探；直接 IP、ECH 或非 TLS/HTTP 流量没有域名可还原。
-- 停止数据面时会清理 `pxtun0`；异常强杀后的兜底清理依赖接管逻辑。
+- 停止数据面时会清理 `pxtun0`；正常 stop 与手动强杀后的清理均已实测通过。
