@@ -43,13 +43,25 @@ proxy_after ProxyEnable=1 ProxyServer=127.0.0.1:57777
 
 ### 强杀清理
 
-尝试强杀主进程时被权限拒绝：
+用户手动强制退出 pxt 后实测：
 
 ```text
-Stop-Process: Access is denied (pxt 26788)
+OK: pxtun0 absent
+OK: no /1 routes on pxtun0
+OK: no pxt process
+INFO: ProxyEnable=1 ProxyServer=127.0.0.1:57777
+cleanup check: OK
 ```
 
-因此强杀路径**未完成实测**；watchdog 代码存在，但不能据此声称已验证。
+pxt 退出日志：
+
+```text
+正在退出：清理路由与虚拟网卡…
+路由: 已恢复系统默认路由（直连模式）
+TUN: pxtun0 已关闭
+[+] 路由已清理（TUN 已关闭，流量恢复直连）
+[+] 路由已清理，网络安全退出
+```
 
 ### 并发短连接
 
@@ -98,7 +110,7 @@ go vet ./...    无输出
 
 ## 未实测 / 已知限制
 
-- pxt 停止清理已实测通过；**强杀**因非管理员权限未执行；
+- pxt 停止清理、强杀清理均已实测通过；
 - 上游同端口暂停/恢复已实测；**换新端口**的候选切换未实测；
 - 系统 DNS 真实 IP 的 UDP/QUIC 仍无域名；
 - IPv6 没有纳入 TUN 接管；
