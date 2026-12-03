@@ -29,6 +29,9 @@ type Controller struct {
 	sess        *session
 	hijacked    bool
 	everRunning bool
+
+	baseline  map[uint16]struct{}
+	lastProbe map[uint16]time.Time
 }
 
 type cmdKind int
@@ -49,13 +52,14 @@ type command struct {
 func New(cfg Config) *Controller {
 	cfg.normalize()
 	c := &Controller{
-		cfg:    cfg,
-		log:    cfg.Log,
-		events: make(chan Event, 32),
-		cmds:   make(chan command),
-		done:   make(chan struct{}),
-		state:  StateStopped,
-		detail: "未启用代理",
+		cfg:       cfg,
+		log:       cfg.Log,
+		events:    make(chan Event, 32),
+		lastProbe: make(map[uint16]time.Time),
+		cmds:      make(chan command),
+		done:      make(chan struct{}),
+		state:     StateStopped,
+		detail:    "未启用代理",
 	}
 	// 初始状态先塞进缓冲，UI 一上来就有东西可显示。
 	c.events <- Event{State: StateStopped, Detail: c.detail, At: time.Now()}
@@ -120,10 +124,12 @@ func (c *Controller) loop() {
 		var (
 			changes <-chan Change
 			sessEnd <-chan struct{}
+			watch   <-chan time.Time
 		)
 		if c.sess != nil {
 			changes = c.sess.changes
 			sessEnd = c.sess.machineDone
+			watch = time.After(10 * time.Second)
 		}
 
 		select {
@@ -146,6 +152,8 @@ func (c *Controller) loop() {
 		case <-sessEnd:
 			// 状态机自己退出了（父 context 被取消等），这里兜底清理。
 			c.stop()
+		case <-watch:
+			c.watchUpstream()
 		}
 	}
 }
@@ -178,6 +186,7 @@ func (c *Controller) start(ctx context.Context) error {
 	}
 
 	c.sess = s
+	c.refreshBaseline()
 	if c.log != nil {
 		c.log.Infof("启动: 会话已就绪（代理 %s）", s.proxyDesc())
 	}
@@ -194,6 +203,8 @@ func (c *Controller) stop() {
 	s := c.sess
 	c.sess = nil
 	c.hijacked = false
+	c.baseline = nil
+	c.lastProbe = make(map[uint16]time.Time)
 	if s == nil {
 		return
 	}
@@ -211,6 +222,8 @@ func (c *Controller) teardown() {
 	s := c.sess
 	c.sess = nil
 	c.hijacked = false
+	c.baseline = nil
+	c.lastProbe = make(map[uint16]time.Time)
 	if s == nil {
 		return
 	}
