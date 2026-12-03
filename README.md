@@ -1,10 +1,12 @@
 # proxy-auto-tun
 
 Windows 下的 TUN 透明代理客户端。自动探测本机上游代理，用 TUN 接管不想走系统代理的流量；
-上游按域名白名单出口，所以 TUN 侧使用 **fake-IP 保留域名**，而不是把真实 IP 直接丢给上游。
+上游按域名白名单出口，所以 TUN 侧使用 **fake-IP / TLS SNI / HTTP Host 保留域名**，
+而不是把真实 IP 直接丢给上游。
 
-单个 `pxt.exe` 内置 sing-box 引擎，同时支持命令行（CLI）与系统托盘（GUI）；
-浏览器继续走上游提供商管理的系统代理，pxt 不修改系统代理、不修改上游端口。
+单个 `pxt.exe` 使用 **原生 Go 数据面**（netstack + sing-tun/gVisor），不启动、不释放 sing-box；
+同时支持命令行（CLI）与系统托盘（GUI）。浏览器继续走上游提供商管理的系统代理，
+pxt 不修改系统代理、不修改上游端口。
 
 ## 一、当前架构
 
@@ -13,34 +15,28 @@ Windows 下的 TUN 透明代理客户端。自动探测本机上游代理，用 
         │
         ▼
 ┌───────────────────────────────┐
-│ pxt.exe（supervisor + 托盘）   │
+│ pxt.exe（原生 TUN + 托盘）     │
 │  - 探测上游协议/端口            │
-│  - 生成 fake-IP 配置            │
-│  - 控制口 / 自动重探测          │
-└───────────────┬───────────────┘
-                │ 拉起
-                ▼
-┌───────────────────────────────┐
-│ sing-box（内嵌，首次释放）      │
-│  TUN pxtun0                    │
-│  auto_route + strict_route     │
-│  DNS hijack + fake-IP          │
-│  fake-IP → 原始域名             │
+│  - TUN pxtun0                  │
+│  - fake-IP DNS                 │
+│  - TLS SNI / HTTP Host 嗅探     │
+│  - 控制口 / 上游事件驱动        │
 └───────────────┬───────────────┘
                 │ SOCKS5/HTTP（域名）
                 ▼
         上游本地代理（动态探测）──► 互联网
 ```
 
-### fake-IP 的作用
+### fake-IP / SNI 域名保留
 
 上游按**域名白名单**决定出口。TUN 如果只把真实 IP 交给上游，上游看不到域名，白名单无法匹配。
-因此：
+因此原生数据面同时支持两条路径：
 
-- 公网域名由 fake-IP DNS 返回 `198.18.0.0/15` 内的假 IP；
-- 应用连接假 IP 时，sing-box 还原出原始域名；
-- 出站以**域名**发给上游，由上游按自己的白名单决定直连/出口；
+- 显式向 TUN DNS 查询时，公网域名返回 `198.18.0.0/15` 内的 fake-IP，TUN 出站前还原域名；
+- 系统 DNS 仍返回真实 IP 时，用 **TLS ClientHello SNI / HTTP Host** 还原域名；
+- 两条路径最终都以**域名**交给上游；
 - `.lan` / `.local` 保留本地 DNS 解析，不走 fake-IP。
+
 
 ### 浏览器与系统代理
 
@@ -210,38 +206,19 @@ go env -w GOPROXY=https://goproxy.cn,direct
 go env -w GOSUMDB=off
 go mod tidy
 
-# 普通构建（不内嵌引擎，使用外部 engine.json / 内置 TUN fallback）
+# 原生数据面单文件构建（发布/日常都用这个）
 go build -tags with_gvisor -trimpath -ldflags "-s -w -H windowsgui" -o pxt.exe ./app/cmd
 ```
 
-### 单文件发布（推荐）
-
-把 sing-box 引擎嵌进 `pxt.exe`，用户只下载一个文件：
-
-```powershell
-Copy-Item support/engine/sing-box.exe app/cmd/sing-box.exe
-
-go build -tags "with_gvisor bundle_engine" `
-  -trimpath -ldflags "-s -w -H windowsgui" `
-  -o pxt.exe ./app/cmd
-```
-
-首次启动会把内嵌引擎释放到：
-
-```text
-%LOCALAPPDATA%\proxy-auto-tun\engine\sing-box.exe
-```
-
-之后直接复用。`engine.json` 仍可作为外部引擎的覆盖配置。
+不再需要下载/内嵌 sing-box，也不需要 `bundle_engine` 构建标签。
 
 ### GitHub Actions
 
 `.github/workflows/release.yml` 会在 `v*` tag 时：
 
-1. 下载 sing-box Windows amd64；
-2. 用 `bundle_engine` 构建单文件 `pxt.exe`；
-3. 上传 artifact；
-4. 创建 GitHub Release，**只发布一个 `pxt.exe`**。
+1. `go build -tags with_gvisor` 生成原生单文件 `pxt.exe`；
+2. 上传 artifact；
+3. 创建 GitHub Release，**只发布一个 `pxt.exe`**。
 
 ```powershell
 git tag v1.0.0
@@ -262,7 +239,7 @@ GitLab → GitHub 的 mirror 需要同步 **tags**，否则 GitHub 不会收到 
 - 状态：运行中 / 已停止；
 - 退出。
 
-启停只控制 sing-box 数据面，supervisor 保持常驻；停止后可再次启动，不需要重启 pxt。
+启停只控制原生 netstack 数据面，pxt/supervisor 保持常驻；停止后可再次启动，不需要重启 pxt。
 
 ### 终端 CLI
 
@@ -302,9 +279,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\support\scripts\pxt-ctl.ps
 ```text
 %LOCALAPPDATA%\proxy-auto-tun\
 ├── tray.log              # pxt 自身日志（任务/托盘）
-├── singbox.log           # sing-box 引擎日志
 ├── upstream.json         # 上次成功的上游地址
-├── engine.generated.json # 运行时生成的 fake-IP 配置
 └── control.json          # 运行中才有，本地 IPC 端点
 ```
 
@@ -351,5 +326,5 @@ go build -tags with_gvisor ./...
 - 上游按域名白名单决定能否出网；被上游拒绝的域名，TUN 和浏览器都会受影响，pxt 不绕过该策略。
 - 直接写死 IP、不做 DNS 的应用没有域名可还原，只能按 IP 走上游。
 - 浏览器继续使用系统代理，不经过 pxt TUN；这是当前明确的共存方案。
-- 内嵌引擎首次启动需要释放约 45MB 文件，可能比后续启动慢一次。
+- 系统 DNS 返回真实 IP 时依赖 TLS SNI / HTTP Host 嗅探；直接 IP、ECH 或非 TLS/HTTP 流量没有域名可还原。
 - 停止数据面时会清理 `pxtun0`；异常强杀后的兜底清理依赖接管逻辑。

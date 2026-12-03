@@ -24,24 +24,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Fetch sing-box engine
-        shell: pwsh
-        run: |
-          $version = "1.13.21"
-          $url = "https://github.com/SagerNet/sing-box/releases/download/v$version/sing-box-$version-windows-amd64.zip"
-          curl.exe -L --fail --retry 3 -o sing-box.zip $url
-          Expand-Archive sing-box.zip -DestinationPath sing-box-extract -Force
-          $exe = Get-ChildItem sing-box-extract -Recurse -Filter sing-box.exe | Select-Object -First 1
-          if (-not $exe) { throw "sing-box.exe not found in archive" }
-          Copy-Item $exe.FullName app/cmd/sing-box.exe -Force
-          Get-Item app/cmd/sing-box.exe | Format-Table Name, Length
-
-      - name: Build pxt.exe (single file)
+\n      - name: Build pxt.exe (single file)
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "0"
-          go build -tags "with_gvisor bundle_engine" -trimpath -ldflags "-s -w -H windowsgui" -o pxt.exe ./app/cmd
+          go build -tags "with_gvisor" -trimpath -ldflags "-s -w -H windowsgui" -o pxt.exe ./app/cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $hash = (Get-FileHash pxt.exe -Algorithm SHA256).Hash.ToLower()

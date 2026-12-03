@@ -31,7 +31,6 @@ import (
 	"proxy-auto-tun/app"
 	"proxy-auto-tun/netstack"
 	"proxy-auto-tun/platform"
-	"proxy-auto-tun/proxy"
 	"proxy-auto-tun/ui"
 )
 
@@ -182,67 +181,6 @@ func realMain() error {
 
 	if o.dryRun {
 		return runDryRun(&o, log)
-	}
-
-	// 实验开关：engine.json 存在时，pxt 作为高权限 supervisor 拉起 sing-box。
-	// 发布版内嵌引擎：没有 engine.json 时自动释放内嵌 sing-box 并启用 fake-IP。
-	spec, hasEngine := loadEngineSpec()
-	if !hasEngine {
-		spec, hasEngine = bundledEngineSpec()
-	}
-	if hasEngine {
-		if trayMode {
-			if n, kerr := takeoverOtherInstances(); kerr == nil && n > 0 {
-				log.Infof("已接管 %d 个旧 pxt 实例", n)
-			}
-		}
-		release, err := app.AcquireInstance(`Local\` + appTitle)
-		if err != nil {
-			if errors.Is(err, app.ErrAlreadyRunning) {
-				return err
-			}
-			return err
-		}
-		defer release()
-
-		var (
-			px     *proxy.Proxy
-			snap   *netstack.Snapshot
-			detect engineDetect
-		)
-		if spec.Generate {
-			detect = func() (*proxy.Proxy, *netstack.Snapshot, error) {
-				cfg, cerr := buildConfig(&o, log, false)
-				if cerr != nil {
-					return nil, nil, cerr
-				}
-				dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				px, cerr := app.DetectProxy(dctx, cfg)
-				cancel()
-				if cerr != nil {
-					return nil, nil, cerr
-				}
-				snap, _ := netstack.Scan(o.tunName)
-				return px, snap, nil
-			}
-
-			var derr error
-			px, snap, derr = detect()
-			if derr != nil {
-				if fb, ok := app.SystemProxyFallback(); ok {
-					px = fb
-					snap, _ = netstack.Scan(o.tunName)
-					log.Warnf("上游暂未监听，使用只读系统代理地址预建 TUN: %s（恢复后不再重建网卡）", px.Describe())
-				} else {
-					log.Warnf("启动时未发现上游: %v；进入等待，出现监听端口后自动探测", derr)
-					px, snap = nil, nil
-				}
-			} else {
-				log.Infof("引擎上游: %s", px.Describe())
-			}
-		}
-
-		return runEngineSupervisor(spec, px, snap, o.tunName, o.mtu, log, detect, trayMode)
 	}
 
 	// 托盘启动是“接管”语义：先结束旧的 pxt（含旧版/看门狗），
