@@ -44,6 +44,9 @@ type Config struct {
 	ProxyUser  string
 	ProxyPass  string
 
+	// AllowUnavailableProxy 为 true 时，探测失败会只读系统代理地址预建 TUN。
+	// 这样上游暂时不可用不会导致 pxt 启动失败，也不会等恢复时才建网卡。
+	AllowUnavailableProxy bool
 	// RequireHealthy 为 true 时，健康检查不通过就不创建 TUN。
 	// 托盘模式用它避免"每 5 秒建一次网卡又拆掉"的抖动。
 	RequireHealthy bool
@@ -127,8 +130,16 @@ func newSession(parent context.Context, cfg Config) (*session, error) {
 
 	ctx := s.group.Context()
 
-	// 1) 探测本地代理。
+	// 1) 探测本地代理；失败时用只读系统代理地址预建 TUN。
 	px, derr := DetectProxy(ctx, cfg)
+	fallbackUsed := false
+	if derr != nil && cfg.AllowUnavailableProxy {
+		if fb, ok := SystemProxyFallback(); ok {
+			px, derr = fb, nil
+			fallbackUsed = true
+			log.Warnf("上游暂未监听，使用只读系统代理地址预建 TUN: %s（恢复后不重建网卡）", px.Describe())
+		}
+	}
 	if derr != nil {
 		return nil, derr
 	}
@@ -141,7 +152,7 @@ func newSession(parent context.Context, cfg Config) (*session, error) {
 	if herr := checker.Check(ctx); herr != nil {
 		s.initialHealthErr = fmt.Errorf("%w: %v", ErrProxyUnavailable, herr)
 		log.Warnf("代理当前不可用: %v", herr)
-		if cfg.RequireHealthy {
+		if cfg.RequireHealthy && !fallbackUsed {
 			return nil, s.initialHealthErr
 		}
 		log.Warnf("将以直连模式启动 TUN，健康检查恢复后自动重新劫持")

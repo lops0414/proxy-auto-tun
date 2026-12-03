@@ -297,24 +297,25 @@ func buildConfig(o *options, log *platform.Logger, gui bool) (app.Config, error)
 	}
 
 	return app.Config{
-		TUNName:       o.tunName,
-		MTU:           o.mtu,
-		DNS:           dns,
-		Interval:      o.interval,
-		Timeout:       o.timeout,
-		FailThreshold: o.threshold,
-		HijackIPv6:    o.hijackIPv6,
-		Excludes:      app.ParsePrefixes(o.excludes),
-		LANScan:       o.lanDirect,
-		LoopGuard:     o.loopGuard,
-		ProxyAddr:     o.proxyAddr,
-		ProxyPorts:    ports,
-		ProxyUser:     o.user,
-		ProxyPass:     o.pass,
-		// GUI 模式：健康检查不过就不建 TUN；降级时彻底关网卡，
-		// 由托盘每 5 秒重试，代理恢复后自动重建。
-		RequireHealthy:    gui,
-		TeardownOnDegrade: gui,
+		TUNName:               o.tunName,
+		MTU:                   o.mtu,
+		DNS:                   dns,
+		Interval:              o.interval,
+		Timeout:               o.timeout,
+		FailThreshold:         o.threshold,
+		HijackIPv6:            o.hijackIPv6,
+		Excludes:              app.ParsePrefixes(o.excludes),
+		LANScan:               o.lanDirect,
+		LoopGuard:             o.loopGuard,
+		ProxyAddr:             o.proxyAddr,
+		ProxyPorts:            ports,
+		ProxyUser:             o.user,
+		ProxyPass:             o.pass,
+		AllowUnavailableProxy: true,
+		// TUN 常驻：健康检查失败也不拆网卡，只撤回劫持；
+		// 上游恢复后只恢复连接，不重建 TUN。
+		RequireHealthy:    false,
+		TeardownOnDegrade: false,
 		Log:               log,
 	}, nil
 }
