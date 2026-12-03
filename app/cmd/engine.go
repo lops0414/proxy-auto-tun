@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,8 +189,10 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 		return err
 	}
 
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	failures := 0
+	var lastScan time.Time
 
 	for {
 		mu.Lock()
@@ -228,17 +230,26 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 				continue
 			}
 			current, currentSnap = np, ns
+			failures = 0
 		case <-ticker.C:
 			if !running.Load() || !spec.Generate || detect == nil || current == nil {
 				continue
 			}
-			// 先轻量探测当前端口；还活着就不做全端口扫描。
-			pctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_, perr := proxy.Probe(pctx, current.Addr(), 2*time.Second, current.Username, current.Password)
-			cancel()
-			if perr == nil {
+			// 只做 TCP 端口存活探测，不做 SOCKS/HTTP 握手，避免把
+			// 瞬时握手失败误判成“上游消失”而触发全端口扫描。
+			if tcpPortAlive(current.Addr()) {
+				failures = 0
 				continue
 			}
+			failures++
+			if failures < 3 {
+				continue
+			}
+			if !lastScan.IsZero() && time.Since(lastScan) < 60*time.Second {
+				continue
+			}
+			lastScan = time.Now()
+			log.Infof("上游端口连续 %d 次不可用，开始重新扫描", failures)
 
 			newPx, newSnap, derr := detect()
 			if derr != nil || newPx == nil {
@@ -246,6 +257,7 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 				continue
 			}
 			if newPx.Addr() == current.Addr() && newPx.Protocol == current.Protocol {
+				failures = 0
 				continue
 			}
 
@@ -360,4 +372,15 @@ func writeFakeIPConfig(px *proxy.Proxy, snap *netstack.Snapshot, tunName string,
 		return "", err
 	}
 	return path, nil
+}
+
+// tcpPortAlive 只检查端口是否还能建立 TCP 连接。
+// 不做 SOCKS/HTTP 握手，避免瞬时握手失败触发全端口扫描。
+func tcpPortAlive(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }

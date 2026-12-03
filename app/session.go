@@ -310,7 +310,13 @@ func (s *session) proxyDesc() string {
 	return s.px.Describe()
 }
 
-// DetectProxy 按配置选择"手动指定"或"自动扫描"。
+// DetectProxy 按配置选择"手动指定"或"自动发现"。
+//
+// 自动发现顺序：
+//  1. 上次成功的上游（upstream.json）优先；
+//  2. 只枚举本机真实监听端口，不再盲扫固定端口表；
+//  3. 用 SOCKS5 / HTTP CONNECT 做严格协议验证；
+//  4. 成功后写回缓存。
 func DetectProxy(ctx context.Context, cfg Config) (*proxy.Proxy, error) {
 	if cfg.ProxyAddr != "" {
 		cfg.Log.Infof("探测指定代理 %s …", cfg.ProxyAddr)
@@ -318,20 +324,41 @@ func DetectProxy(ctx context.Context, cfg Config) (*proxy.Proxy, error) {
 		if err != nil {
 			return nil, fmt.Errorf("指定代理不可用: %w", err)
 		}
+		saveUpstreamCache(px)
 		return px, nil
 	}
 
-	ports := proxy.DefaultPorts
+	if addr, ok := loadUpstreamCache(); ok {
+		cfg.Log.Infof("尝试上次上游 %s …", addr)
+		if px, err := proxy.Probe(ctx, addr, 3*time.Second, cfg.ProxyUser, cfg.ProxyPass); err == nil {
+			cfg.Log.Infof("上次上游仍可用: %s", px.Describe())
+			saveUpstreamCache(px)
+			return px, nil
+		}
+		cfg.Log.Warnf("上次上游 %s 不可用，重新发现", addr)
+	}
+
+	var ports []int
 	if len(cfg.ProxyPorts) > 0 {
 		ports = cfg.ProxyPorts
+	} else if listeners, err := netstack.ListeningPorts(); err == nil && len(listeners) > 0 {
+		ports = make([]int, 0, len(listeners))
+		for _, p := range listeners {
+			ports = append(ports, int(p))
+		}
+		cfg.Log.Infof("发现 %d 个本机监听端口，只探测这些端口", len(ports))
+	} else {
+		ports = proxy.DefaultPorts
+		cfg.Log.Warnf("无法枚举本机监听端口，回退到常见端口表")
 	}
 
 	candidates := proxy.Candidates(proxy.DefaultHost, ports)
-	cfg.Log.Infof("正在扫描 %d 个本地端口…", len(candidates))
+	cfg.Log.Infof("正在探测 %d 个本地端口…", len(candidates))
 	px, err := proxy.Scan(ctx, candidates, 2*time.Second, cfg.ProxyUser, cfg.ProxyPass)
 	if err != nil {
 		return nil, fmt.Errorf("%w；请先用 --proxy 手动指定", err)
 	}
+	saveUpstreamCache(px)
 	return px, nil
 }
 

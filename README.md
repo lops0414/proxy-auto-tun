@@ -50,6 +50,18 @@ pxt 的 TUN 负责其他不吃系统代理的程序。这是刻意的共存设�
 - 浏览器 → 系统代理 → 上游；
 - git / pip / npm / go / docker 等 → pxt TUN → 上游。
 
+### 上游发现：不盲扫端口
+
+自动发现顺序：
+
+1. 先读 `%LOCALAPPDATA%\proxy-auto-tun\upstream.json`，探测上次成功的上游；
+2. 上次端口失效时，只枚举**本机真实监听端口**（排除 pxt 自己的控制口和 1024 以下系统端口）；
+3. 对每个监听端口做 SOCKS5 / HTTP CONNECT 严格验证，非代理服务会被排除；
+4. 成功后写回 `upstream.json`。
+
+运行中每 10 秒只做一次 TCP 端口存活检查；当前端口连续 3 次不可用才重新发现，
+且两次完整扫描之间至少间隔 60 秒。当前端口活着时不会扫描。
+
 ## 二、目录结构
 
 当前为 **6 个 Go 包**：
@@ -191,6 +203,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\support\scripts\pxt-ctl.ps
 %LOCALAPPDATA%\proxy-auto-tun\
 ├── tray.log              # pxt 自身日志（任务/托盘）
 ├── singbox.log           # sing-box 引擎日志
+├── upstream.json         # 上次成功的上游地址
 ├── engine.generated.json # 运行时生成的 fake-IP 配置
 └── control.json          # 运行中才有，本地 IPC 端点
 ```
