@@ -41,6 +41,8 @@ tcp 域名保留: 20.205.243.166 -> github.com
 ```text
 git clone: 49.35 MB / 8.08s = 6.11 MB/s
 go mod:    289.08 MB / 31.64s = 9.14 MB/s
+pip:       0.6 MB / 6.74s
+npm:       0.3 MB / 7.34s
 ```
 
 ### 回归
