@@ -7,6 +7,7 @@ package platform
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -36,6 +37,11 @@ func NewLogger(level Level) *Logger {
 // NewFile 把日志写到文件。提权后的进程在独立控制台里，
 // 没有这个入口就只能靠猜它到底跑到哪一步了。
 func NewFileLogger(level Level, path string) (*Logger, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("创建日志目录 %s 失败: %w", dir, err)
+		}
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("打开日志文件 %s 失败: %w", path, err)
