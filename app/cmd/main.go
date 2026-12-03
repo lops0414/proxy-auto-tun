@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -177,6 +178,7 @@ func realMain() error {
 		}
 		log = fileLog
 	}
+	log.Infof("Go 调度器: GOMAXPROCS=%d, NumCPU=%d", runtime.GOMAXPROCS(0), runtime.NumCPU())
 
 	if o.dryRun {
 		return runDryRun(&o, log)

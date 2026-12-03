@@ -353,11 +353,13 @@ func DetectProxy(ctx context.Context, cfg Config) (*proxy.Proxy, error) {
 	}
 
 	candidates := proxy.Candidates(proxy.DefaultHost, ports)
-	cfg.Log.Infof("正在探测 %d 个本地端口…", len(candidates))
+	cfg.Log.Infof("正在探测 %d 个本地端口（并发）…", len(candidates))
+	start := time.Now()
 	px, err := proxy.Scan(ctx, candidates, 2*time.Second, cfg.ProxyUser, cfg.ProxyPass)
 	if err != nil {
 		return nil, fmt.Errorf("%w；请先用 --proxy 手动指定", err)
 	}
+	cfg.Log.Infof("并发探测完成: %d 个端口，用时 %s", len(candidates), time.Since(start).Round(time.Millisecond))
 	saveUpstreamCache(px)
 	return px, nil
 }
