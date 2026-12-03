@@ -153,7 +153,7 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 只通过缓存、监听端口枚举、端口事件驱动、候选者探测和子进程自动重启来减少影响；
 任何“零重启切换”方案都必须先证明不会增加每流本地连接数，并取得明确同意。
 
-sing-box 意外退出时，supervisor 会在 2 秒后自动重启。
+native 数据面异常退出时，controller 会清理并重建 TUN。
 
 扫描使用 goroutine 并行，启动日志会打印 `GOMAXPROCS` / `NumCPU`。
 
@@ -171,8 +171,6 @@ proxy-auto-tun/
 ├── app/
 │   ├── cmd/                 # main 包：入口与 Windows 资源
 │   │   ├── main.go
-│   │   ├── engine.go        # fake-IP supervisor、动态配置、自动探测
-│   │   ├── engine_bundle*.go
 │   │   ├── console_*.go / elevate_*.go / hidecmd_*.go / takeover_*.go
 │   │   ├── app.manifest / app.ico
 │   │   └── rsrc_windows_*.syso
@@ -194,7 +192,7 @@ proxy-auto-tun/
     ├── docs/                #   文档图片
     ├── scripts/             #   pxt-ctl.ps1 / revert-ports.cmd
     ├── tools/               #   开发工具
-    └── engine/              #   外部 sing-box（开发用）
+    └── rollback/            #   人工回滚用的 bundled 二进制
 ```
 
 `app/cmd` 是 main 包；其余五个目录各一个 Go 包，合计 6 个。
