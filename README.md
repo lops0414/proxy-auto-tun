@@ -59,7 +59,17 @@ pxt 的 TUN 负责其他不吃系统代理的程序。这是刻意的共存设�
 3. 对每个监听端口**并行**做 SOCKS5 / HTTP CONNECT 严格验证，非代理服务会被排除；
 4. 成功后写回 `upstream.json`。
 
-扫描使用 goroutine 并行，启动日志会打印 `GOMAXPROCS` / `NumCPU`；\n\n运行中每 10 秒只做一次 TCP 端口存活检查；当前端口连续 3 次不可用才重新发现，
+### 为什么不做本地热转发
+
+曾经尝试让 sing-box 先连 pxt 的本地转发端口，以便上游换端口时不重启 TUN；
+但实测每连接会变成 **sing-box → relay → 上游** 两条 TCP，TIME_WAIT 直接翻倍，
+默认 16K 动态端口很快耗尽，出现 `Only one usage of each socket address` 和更严重的断流。
+因此现在保持 **sing-box 直连上游**；换端口时重启数据面，但扫描已经做了缓存、监听枚举和冷却。
+
+sing-box 意外退出时，supervisor 会在 2 秒后自动重启。
+
+扫描使用 goroutine 并行，启动日志会打印 `GOMAXPROCS` / `NumCPU`；
+运行中每 10 秒只做一次 TCP 端口存活检查；当前端口连续 3 次不可用才重新发现，
 且两次完整扫描之间至少间隔 60 秒。当前端口活着时不会扫描。
 
 ## 二、目录结构

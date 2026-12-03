@@ -208,7 +208,13 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 			if !showTray {
 				return err
 			}
-			log.Warnf("sing-box 已退出: %v", err)
+			log.Warnf("sing-box 已退出: %v，2 秒后自动重启", err)
+			time.AfterFunc(2*time.Second, func() {
+				select {
+				case startReq <- struct{}{}:
+				default:
+				}
+			})
 		case <-quit:
 			stop()
 			return nil
