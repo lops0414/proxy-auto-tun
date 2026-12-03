@@ -59,12 +59,15 @@ pxt 的 TUN 负责其他不吃系统代理的程序。这是刻意的共存设�
 3. 对每个监听端口**并行**做 SOCKS5 / HTTP CONNECT 严格验证，非代理服务会被排除；
 4. 成功后写回 `upstream.json`。
 
-### 为什么不做本地热转发
+### 为什么不做本地热转发（硬性禁止）
 
 曾经尝试让 sing-box 先连 pxt 的本地转发端口，以便上游换端口时不重启 TUN；
 但实测每连接会变成 **sing-box → relay → 上游** 两条 TCP，TIME_WAIT 直接翻倍，
 默认 16K 动态端口很快耗尽，出现 `Only one usage of each socket address` 和更严重的断流。
-因此现在保持 **sing-box 直连上游**；换端口时重启数据面，但扫描已经做了缓存、监听枚举和冷却。
+
+**项目规则：禁止 relay / 本地热转发。** 上游端口变化时直接重启数据面，
+只通过缓存、监听端口枚举、协议验证、扫描冷却和子进程自动重启来减少影响；
+任何“零重启切换”方案都必须先证明不会增加每流本地连接数，并取得明确同意。
 
 sing-box 意外退出时，supervisor 会在 2 秒后自动重启。
 
@@ -244,6 +247,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\support\scripts\pxt-ctl.ps
 - 不修改上游端口/进程/服务，端口只做动态探测；
 - 不修改浏览器集成（不加代理策略、不加 `--no-proxy-server` 启动器）；
 - 不停止 pxt 的 TUN；
+- **禁止 relay / 本地热转发**，避免 TIME_WAIT 翻倍和端口耗尽；
 - 不使用 chnroute / geoip / 域名集来替上游判断国内外；
 - 只管理 pxt 自己的 TUN、路由、控制口、日志、`engine.json`。
 
