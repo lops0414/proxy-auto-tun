@@ -126,11 +126,26 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 4. 不要把 TUN 启停瞬断误判成端口扫描；扫描已改为监听表事件驱动；
 5. 禁止 relay/本地热转发，避免用“零重启”换来更严重的端口耗尽。
 
-参考：
+参考（均为公开 issue / 官方文档，非绝对保证）：
 
-- <https://sing-box.sagernet.org/configuration/inbound/tun/>
-- <https://sing-box.sagernet.org/configuration/route/>
-- <https://github.com/MetaCubeX/mihomo/pull/2978>
+- sing-box TUN 官方文档：<https://sing-box.sagernet.org/configuration/inbound/tun/>
+- sing-box Route 官方文档：<https://sing-box.sagernet.org/configuration/route/>
+- sing-box #3731：`systemctl reload sing-box` 会重置现有 inbound/outbound 连接：
+  <https://github.com/SagerNet/sing-box/issues/3731>
+- sing-box #4678：仅更新 DNS 也会终止已建立的 TUN TCP 连接：
+  <https://github.com/SagerNet/sing-box/issues/4678>
+- proxy-router #38：TUN 模式硬切换会重置所有 IPv4 连接，建议保持进程 + TUN 存活、
+  只做 outbound 级更新，避免拆掉 TUN：
+  <https://github.com/Emanboiee/proxy-router/issues/38>
+- mihomo #2978：重连期间现有连接仍可能被中断：
+  <https://github.com/MetaCubeX/mihomo/pull/2978>
+
+**由此得到的最佳实践：**
+
+- 上游端口消失/恢复时，优先**保持 TUN 进程和网卡存活**，只改变 outbound；
+- 上游暂时不可用时先预建 TUN，恢复时不要再拆/建 TUN；
+- 不要在长连接活跃时做配置 reload、DNS-only 更新或进程硬重启；
+- 如果必须重建 TUN，明确接受在途连接会被重置，并让客户端重试。
 
 ### 为什么不做本地热转发（硬性禁止）
 
