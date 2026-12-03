@@ -1,9 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,10 +189,14 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 		return err
 	}
 
+	baseline := listeningSet()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	failures := 0
-	var lastScan time.Time
+	lastNotice := time.Time{}
+	var (
+		lastProbe   uint16
+		lastProbeAt time.Time
+	)
 
 	for {
 		mu.Lock()
@@ -236,45 +240,102 @@ func runEngineSupervisor(spec *engineSpec, px *proxy.Proxy, snap *netstack.Snaps
 				continue
 			}
 			current, currentSnap = np, ns
-			failures = 0
+			baseline = listeningSet()
 		case <-ticker.C:
-			if !running.Load() || !spec.Generate || detect == nil || current == nil {
+			if !running.Load() || !spec.Generate || current == nil {
 				continue
 			}
-			// 只做 TCP 端口存活探测，不做 SOCKS/HTTP 握手，避免把
-			// 瞬时握手失败误判成“上游消失”而触发全端口扫描。
-			if tcpPortAlive(current.Addr()) {
-				failures = 0
+			ports, err := netstack.ListeningPorts()
+			if err != nil {
 				continue
 			}
-			failures++
-			if failures < 3 {
-				continue
+			set := make(map[uint16]struct{}, len(ports))
+			for _, p := range ports {
+				set[p] = struct{}{}
 			}
-			if !lastScan.IsZero() && time.Since(lastScan) < 60*time.Second {
-				continue
-			}
-			lastScan = time.Now()
-			log.Infof("上游端口连续 %d 次不可用，开始重新扫描", failures)
-
-			newPx, newSnap, derr := detect()
-			if derr != nil || newPx == nil {
-				log.Warnf("当前上游不可用，重新探测失败: %v", derr)
-				continue
-			}
-			if newPx.Addr() == current.Addr() && newPx.Protocol == current.Protocol {
-				failures = 0
+			if _, ok := set[current.Port]; ok {
 				continue
 			}
 
-			log.Infof("检测到上游变化: %s → %s，重启数据面", current.Describe(), newPx.Describe())
+			candidate := pickNewUpstreamPort(current.Port, baseline, set)
+			if candidate == 0 {
+				if time.Since(lastNotice) > time.Minute {
+					log.Warnf("上游端口 %d 已消失，暂未发现唯一的新监听端口", current.Port)
+					lastNotice = time.Now()
+				}
+				continue
+			}
+
+			if candidate == lastProbe && time.Since(lastProbeAt) < 60*time.Second {
+				continue
+			}
+			lastProbe = candidate
+			lastProbeAt = time.Now()
+
+			// 唯一新候选只做一次最小协议验证，绝不全端口扫描。
+			addr := fmt.Sprintf("127.0.0.1:%d", candidate)
+			pctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			np, perr := proxy.Probe(pctx, addr, 2*time.Second, current.Username, current.Password)
+			cancel()
+			if perr != nil {
+				log.Warnf("候选端口 %d 协议验证失败: %v", candidate, perr)
+				continue
+			}
+
+			log.Infof("运行中自动发现并验证新上游: %s → %s，重启数据面", current.Addr(), np.Addr())
 			stop()
-			if err := start(newPx, newSnap); err != nil {
-				return err
+			if err := start(np, currentSnap); err != nil {
+				log.Warnf("切换新上游端口失败: %v", err)
+				continue
 			}
-			current, currentSnap = newPx, newSnap
+			current = np
+			baseline[candidate] = struct{}{}
 		}
 	}
+}
+
+func listeningSet() map[uint16]struct{} {
+	out := make(map[uint16]struct{})
+	ports, err := netstack.ListeningPorts()
+	if err != nil {
+		return out
+	}
+	for _, p := range ports {
+		out[p] = struct{}{}
+	}
+	return out
+}
+
+// pickNewUpstreamPort 只做端口表选择，不发起任何探测连接。
+// 优先选择启动时基线之外唯一新增的监听端口；没有唯一新增时，
+// 再退回到“唯一一个常见代理端口”。
+func pickNewUpstreamPort(current uint16, baseline, listeners map[uint16]struct{}) uint16 {
+	var fresh []uint16
+	for p := range listeners {
+		if p == current {
+			continue
+		}
+		if _, known := baseline[p]; !known {
+			fresh = append(fresh, p)
+		}
+	}
+	if len(fresh) == 1 {
+		return fresh[0]
+	}
+
+	var common []uint16
+	for _, p := range proxy.DefaultPorts {
+		if uint16(p) == current {
+			continue
+		}
+		if _, ok := listeners[uint16(p)]; ok {
+			common = append(common, uint16(p))
+		}
+	}
+	if len(common) == 1 {
+		return common[0]
+	}
+	return 0
 }
 
 // writeFakeIPConfig 根据运行时探测结果生成 sing-box fake-IP 配置。
@@ -378,15 +439,4 @@ func writeFakeIPConfig(px *proxy.Proxy, snap *netstack.Snapshot, tunName string,
 		return "", err
 	}
 	return path, nil
-}
-
-// tcpPortAlive 只检查端口是否还能建立 TCP 连接。
-// 不做 SOCKS/HTTP 握手，避免瞬时握手失败触发全端口扫描。
-func tcpPortAlive(addr string) bool {
-	conn, err := net.DialTimeout("tcp", addr, time.Second)
-	if err != nil {
-		return false
-	}
-	_ = conn.Close()
-	return true
 }
