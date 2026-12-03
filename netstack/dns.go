@@ -91,6 +91,19 @@ func (h *Handler) localDNSTarget(original netip.AddrPort) netip.AddrPort {
 //
 // 本地与远端查询同时发出；返回一个可写回客户端的 DNS 响应。
 func (h *Handler) resolveDNS(ctx context.Context, name string, original netip.AddrPort, query []byte) ([]byte, error) {
+	// fake-IP：公网域名直接返回假地址，出站时再还原成域名。
+	// .lan/.local 仍走本地 DNS，避免内网域名被假地址化。
+	if h.fakeIP != nil && !isLocalName(name) {
+		switch dnsQuestionType(query) {
+		case 1, 255: // A / ANY
+			if addr, ok := h.fakeIP.Lookup(name); ok {
+				return buildFakeDNSResponse(query, []netip.Addr{addr}), nil
+			}
+		case 28: // AAAA：没有 v6 fake 地址，返回空 NOERROR
+			return buildFakeDNSResponse(query, nil), nil
+		}
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -293,6 +306,62 @@ func hasPrivateAnswer(msg []byte) bool {
 }
 
 // dnsAnswerAddrs 提取 A/AAAA 记录里的地址（只做最小解析，跳过 CNAME 等）。
+// dnsQuestionType 返回首条问题的 QTYPE。
+func dnsQuestionType(msg []byte) uint16 {
+	if len(msg) < 12 || binary.BigEndian.Uint16(msg[4:6]) == 0 {
+		return 0
+	}
+	next, ok := skipDNSName(msg, 12)
+	if !ok || next+4 > len(msg) {
+		return 0
+	}
+	return binary.BigEndian.Uint16(msg[next : next+2])
+}
+
+// buildFakeDNSResponse 构造 fake-IP / 空 AAAA 的响应。
+func buildFakeDNSResponse(query []byte, addrs []netip.Addr) []byte {
+	if len(query) < 12 {
+		return nil
+	}
+	qd := binary.BigEndian.Uint16(query[4:6])
+	if qd == 0 {
+		return nil
+	}
+	next, ok := skipDNSName(query, 12)
+	if !ok || next+4 > len(query) {
+		return nil
+	}
+	qEnd := next + 4
+
+	msg := make([]byte, 12)
+	copy(msg[0:2], query[0:2])
+	binary.BigEndian.PutUint16(msg[2:4], 0x8180) // QR + RD + RA
+	binary.BigEndian.PutUint16(msg[4:6], 1)
+	binary.BigEndian.PutUint16(msg[6:8], uint16(len(addrs)))
+	binary.BigEndian.PutUint16(msg[8:10], 0)
+	binary.BigEndian.PutUint16(msg[10:12], 0)
+	msg = append(msg, query[12:qEnd]...)
+
+	for _, a := range addrs {
+		msg = append(msg, 0xC0, 0x0C)
+		if a.Is4() {
+			msg = append(msg, 0, 1, 0, 1)
+			msg = append(msg, 0, 0, 0, 60)
+			msg = append(msg, 0, 4)
+			b := a.As4()
+			msg = append(msg, b[:]...)
+		} else {
+			msg = append(msg, 0, 28, 0, 1)
+			msg = append(msg, 0, 0, 0, 60)
+			msg = append(msg, 0, 16)
+			b := a.As16()
+			msg = append(msg, b[:]...)
+		}
+	}
+	return msg
+}
+
+// dnsAnswerAddrs 从响应中提取 A/AAAA 地址。
 func dnsAnswerAddrs(msg []byte) []netip.Addr {
 	if len(msg) < 12 {
 		return nil

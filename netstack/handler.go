@@ -43,6 +43,7 @@ type Handler struct {
 	localDNS netip.AddrPort
 
 	direct DirectPolicy
+	fakeIP *FakeIP
 
 	udpOK  bool
 	udpTTL time.Duration
@@ -69,6 +70,9 @@ func NewHandler(dialer proxy.Dialer, dnsOverride, localDNS netip.AddrPort, log *
 		dnsSem:      make(chan struct{}, 64),
 	}
 }
+
+// SetFakeIP 开启 fake-IP 域名保留；nil 表示使用真实 IP + DNS 竞速。
+func (h *Handler) SetFakeIP(f *FakeIP) { h.fakeIP = f }
 
 // isDirect 命中局域网/回环/链路本地等必须直连的目标。
 func (h *Handler) isDirect(addr netip.Addr) bool {

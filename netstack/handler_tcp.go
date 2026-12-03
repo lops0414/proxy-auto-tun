@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 
@@ -25,9 +26,15 @@ func (h *Handler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 	}
 
 	target := destination.String()
-
-	// 局域网 TCP：直连，不经过代理。
 	viaProxy := !h.isDirect(destination.Addr)
+
+	// fake-IP：把假地址还原成原始域名，出站交给上游时保留域名。
+	if h.fakeIP != nil {
+		if domain, ok := h.fakeIP.Reverse(destination.Addr); ok {
+			target = net.JoinHostPort(domain, strconv.Itoa(int(destination.Port)))
+			viaProxy = true
+		}
+	}
 
 	go func() {
 		if onClose != nil {
