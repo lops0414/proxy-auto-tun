@@ -15,12 +15,19 @@ import (
 // retryDelay 降级/失败后的自动重试间隔，与健康检查的 5 秒节奏保持一致。
 const retryDelay = 5 * time.Second
 
+// Controller 是托盘需要的控制面接口。TUN 控制器和宿主代理 agent 都实现它。
+type Controller interface {
+	Start(context.Context) error
+	Stop() error
+	Events() <-chan app.Event
+}
+
 // UI 系统托盘。它不直接操作网络，只做三件事：
 //  1. 把菜单点击转成控制器的 Start/Stop 命令；
 //  2. 消费控制器推来的状态事件，重绘图标与提示文字；
 //  3. 退出时同步阻塞地清理网络，然后销毁托盘。
 type UI struct {
-	ctrl      *app.Controller
+	ctrl      Controller
 	log       *platform.Logger
 	autoRetry bool
 
@@ -47,7 +54,7 @@ type UI struct {
 }
 
 // New 创建托盘 UI。autoRetry 为 true 时，降级/失败后每 5 秒自动重试。
-func New(ctrl *app.Controller, log *platform.Logger, autoRetry bool) *UI {
+func New(ctrl Controller, log *platform.Logger, autoRetry bool) *UI {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &UI{
 		ctrl:      ctrl,
@@ -272,7 +279,7 @@ func (u *UI) cancelRetry() {
 // shutdown 退出路径：先同步清理网络，再销毁托盘。
 //
 // 顺序不能反过来：托盘先消失的话，用户会以为程序已经退出，
-// 而路由可能还挂在 TUN 上——那是最糟糕的"断网且无界面"状态。
+// 而宿主工具配置可能还挂着代理，必须同步还原。
 func (u *UI) shutdown() {
 	u.shutdownOnce.Do(func() {
 		u.cancelRetry()
@@ -284,13 +291,13 @@ func (u *UI) shutdown() {
 		u.cancel()
 
 		if u.log != nil {
-			u.log.Infof("正在退出：清理路由与虚拟网卡…")
+			u.log.Infof("正在退出：还原宿主工具代理配置…")
 		}
 		if err := u.ctrl.Stop(); err != nil && u.log != nil {
 			u.log.Warnf("清理时出错: %v", err)
 		}
 		if u.log != nil {
-			u.log.Infof("[+] 路由已清理，网络安全退出")
+			u.log.Infof("[+] 宿主工具配置已还原，安全退出")
 		}
 
 		// 清理已经完成。极端情况下 Shell_NotifyIcon / 消息循环可能卡住，

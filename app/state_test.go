@@ -11,7 +11,7 @@ func TestStateString(t *testing.T) {
 		StateStopped:  "已停止",
 		StateStarting: "启动中",
 		StateRunning:  "运行中",
-		StateDegraded: "已降级直连",
+		StateDegraded: "提供商不可用",
 		StateError:    "启动失败",
 	}
 	for st, want := range cases {

@@ -23,7 +23,7 @@ const (
 	StateStarting
 	// StateRunning TUN 启动成功，流量正在被劫持并经代理转发。
 	StateRunning
-	// StateDegraded 代理失效，已撤回劫持并恢复直连（红点）。
+	// StateDegraded 提供商不可用，宿主工具配置已还原（红点）。
 	StateDegraded
 	// StateError TUN 启动失败、权限异常或健康检查超时等中间警告（黄点）。
 	StateError
@@ -39,7 +39,7 @@ func (s State) String() string {
 	case StateRunning:
 		return "运行中"
 	case StateDegraded:
-		return "已降级直连"
+		return "提供商不可用"
 	case StateError:
 		return "启动失败"
 	default:
@@ -52,7 +52,7 @@ type Event struct {
 	State State
 	// Detail 给用户看的一句话说明（写进菜单项与 Tooltip）。
 	Detail string
-	// Proxy 当前使用的代理描述（如 socks5://127.0.0.1:57777），可能为空。
+	// Proxy 当前使用的代理描述（如 http://<provider:port>），可能为空。
 	Proxy string
 	// Err 触发本次状态变更的错误，正常状态为 nil。
 	Err error

@@ -4,13 +4,13 @@
   <description>proxy-auto-tun</description>
 
   <!--
-    requireAdministrator 是资源管理器显示 UAC 盾牌覆盖层的唯一来源。
+    pxt 现在只管理当前用户工具代理，不需要管理员权限。
     同时它让 Windows 在启动时直接弹 UAC，而不是让程序以中等权限跑一半再失败。
   -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

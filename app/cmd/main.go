@@ -1,4 +1,4 @@
-// proxy-auto-tun —— 自动探测本地代理、TUN 全局劫持、失效自动直连。
+// proxy-auto-tun —— 探测可访问国外的提供商，自动配置宿主工具代理，不可用自动还原。
 //
 // 两种运行形态共用同一套网络控制层：
 //
@@ -7,10 +7,10 @@
 //	                      右键菜单启停，图标右下角用颜色表示运行状态。
 //
 // 设计要点（详见 README）：
-//  1. 只加 0.0.0.0/1 与 128.0.0.0/1 两条路由，不碰系统默认路由，
+//  1. 不创建 TUN、不改路由；只写当前用户的 git/pip/npm/环境变量；
 //     因此"撤销"永远是安全的。
-//  2. 数据面交给 sing-tun 的 gVisor 用户态协议栈，不手写 TCP/IP。
-//  3. 代理的 TCP 走 SOCKS5 CONNECT / HTTP CONNECT，UDP 走
+//  2. 提供商端口动态探测，不写死；不可用时还原原始配置。
+//  3. 工具配置的所有权/原始值落盘，停止或异常时可恢复。
 //     SOCKS5 UDP ASSOCIATE，HTTP 代理下 DNS 自动降级为 DNS-over-TCP。
 package main
 
@@ -37,28 +37,30 @@ import (
 const appTitle = "proxy-auto-tun"
 
 type options struct {
-	proxyAddr     string
-	ports         string
-	user          string
-	pass          string
-	dnsAddr       string
-	tunName       string
-	mtu           int
-	interval      time.Duration
-	timeout       time.Duration
-	threshold     int
-	hijackIPv6    bool
-	excludes      string
-	lanDirect     bool
-	dryRun        bool
-	debug         bool
-	logFile       string
-	loopGuard     bool
-	watchdogTo    string
-	trayMode      bool
-	installTask   bool
-	uninstallTask bool
-	revertPorts   bool
+	proxyAddr          string
+	ports              string
+	user               string
+	pass               string
+	dnsAddr            string
+	tunName            string
+	mtu                int
+	interval           time.Duration
+	timeout            time.Duration
+	threshold          int
+	hijackIPv6         bool
+	excludes           string
+	lanDirect          bool
+	dryRun             bool
+	debug              bool
+	logFile            string
+	loopGuard          bool
+	watchdogTo         string
+	trayMode           bool
+	installTask        bool
+	uninstallTask      bool
+	revertPorts        bool
+	installAutostart   bool
+	uninstallAutostart bool
 }
 
 func main() {
@@ -77,33 +79,40 @@ func realMain() error {
 	}
 
 	var o options
-	flag.StringVar(&o.proxyAddr, "proxy", "", "手动指定本地代理地址（如 127.0.0.1:57777），留空则自动探测")
-	flag.StringVar(&o.ports, "ports", "", "自定义探测端口，逗号分隔（默认内置常见端口列表，含 57777）")
+	flag.StringVar(&o.proxyAddr, "proxy", "", "手动指定提供商地址（host:port），留空则自动探测")
 	flag.StringVar(&o.user, "user", "", "代理认证用户名")
 	flag.StringVar(&o.pass, "pass", "", "代理认证密码")
-	flag.StringVar(&o.dnsAddr, "dns", "1.1.1.1:53", "代理侧解析器（本地/国内域名仍优先走局域网 DNS，双查询竞速）")
-	flag.StringVar(&o.tunName, "tun", "pxtun0", "TUN 虚拟网卡名")
-	flag.IntVar(&o.mtu, "mtu", 1500, "TUN 网卡 MTU")
-	flag.DurationVar(&o.interval, "interval", 5*time.Second, "健康检查间隔")
-	flag.DurationVar(&o.timeout, "timeout", 3*time.Second, "单个健康检查目标超时")
-	flag.IntVar(&o.threshold, "fail-threshold", 3, "连续失败多少次判定代理失效（1=立即降级）")
-	flag.BoolVar(&o.hijackIPv6, "hijack-ipv6", false, "同时劫持 IPv6（黑洞，防止 IPv6 泄漏）")
-	flag.StringVar(&o.excludes, "exclude", "", "额外始终直连的地址或网段，逗号分隔（如 10.0.0.0/8,1.2.3.4）")
-	flag.BoolVar(&o.lanDirect, "lan-direct", true, "自动探测局域网网段/网关并加入直连白名单")
-	flag.BoolVar(&o.dryRun, "dry-run", false, "只做探测与连通性检查，不创建 TUN、不改路由")
+	flag.DurationVar(&o.interval, "interval", 10*time.Second, "后台探测间隔")
+	flag.DurationVar(&o.timeout, "timeout", 3*time.Second, "单个探测目标超时")
+	flag.BoolVar(&o.dryRun, "dry-run", false, "只探测提供商，不写任何工具配置")
 	flag.BoolVar(&o.debug, "debug", false, "输出调试日志")
 	flag.StringVar(&o.logFile, "log-file", "", "把日志写入文件（托盘模式或无控制台时使用）")
-	flag.BoolVar(&o.loopGuard, "loop-guard", true, "自动排除代理客户端出站地址，防止流量环路")
-	flag.StringVar(&o.watchdogTo, "watchdog", "", "(内部使用) 看门狗子进程模式")
 	flag.BoolVar(&o.trayMode, "tray", false, "强制以系统托盘（GUI）方式运行；默认：终端里走 CLI，双击走托盘")
-	flag.BoolVar(&o.installTask, "install-task", false, "一次性安装高权限计划任务（之后可无 UAC 启动）")
-	flag.BoolVar(&o.uninstallTask, "uninstall-task", false, "卸载计划任务")
-	flag.BoolVar(&o.revertPorts, "revert-ports", false, "把 Windows 动态端口范围恢复为默认值")
+	flag.BoolVar(&o.installAutostart, "install-autostart", false, "安装当前用户登录自启（无需管理员）")
+	flag.BoolVar(&o.uninstallAutostart, "uninstall-autostart", false, "移除当前用户登录自启")
 	flag.Parse()
 
 	// 看门狗子进程：不解析其它任何东西，直接进清理逻辑。
 	if o.watchdogTo != "" {
 		os.Exit(netstack.RunChild(o.watchdogTo))
+	}
+
+	// 宿主代理模式的登录自启：只写 HKCU Run，不需要管理员。
+	if o.installAutostart || o.uninstallAutostart {
+		ensureConsole()
+		if o.uninstallAutostart {
+			if err := uninstallAutostart(); err != nil {
+				return err
+			}
+			fmt.Println("已移除登录自启")
+		}
+		if o.installAutostart {
+			if err := installAutostart(); err != nil {
+				return err
+			}
+			fmt.Println("已安装登录自启（--tray）")
+		}
+		return nil
 	}
 
 	// 一次性管理操作：安装/卸载计划任务、恢复动态端口范围。
@@ -147,22 +156,8 @@ func realMain() error {
 	trayMode := app.DecideTrayMode(o.trayMode, trayExplicit, flag.NFlag()+flag.NArg(), parentExpl)
 
 	// 只有 CLI 才尝试挂接父控制台；托盘模式保持零控制台。
-	attached := false
 	if !trayMode {
-		attached = ensureConsole()
-	}
-
-	// 启动时的权限检查（syscall 级别）。
-	//
-	// 正常的 pxt.exe 带有 requireAdministrator 清单，Windows 会在进程启动前
-	// 就完成提权，所以这里通常一定通过。保留这道检查是为了覆盖"清单丢失/手工
-	// 构建"的情况：绝不能以中等权限去碰 TUN 和路由表，失败要立刻说清楚。
-	if !isElevated() {
-		msg := "需要管理员权限才能创建 TUN 并修改路由表。请右键选择“以管理员身份运行”。"
-		if !attached {
-			showError(appTitle, msg)
-		}
-		return errors.New(msg)
+		ensureConsole()
 	}
 
 	level := platform.LevelInfo
@@ -320,143 +315,98 @@ func buildConfig(o *options, log *platform.Logger, gui bool) (app.Config, error)
 	}, nil
 }
 
-// runDryRun 只探测代理并做连通性检查，不改动系统网络。
+// runDryRun 只探测提供商和国外连通性，不写任何配置。
 func runDryRun(o *options, log *platform.Logger) error {
-	cfg, err := buildConfig(o, log, false)
-	if err != nil {
-		return err
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-
-	px, err := app.DetectProxy(ctx, cfg)
+	px, err := app.DetectHostProvider(ctx, buildHostConfig(o, log))
 	if err != nil {
 		return err
 	}
-	log.Infof("探测到可用代理: %s", px.Describe())
-	log.Infof("UDP 能力: %v", px.SupportsUDP())
-
-	checker := app.NewChecker(px, o.timeout)
-	if err := checker.Check(ctx); err != nil {
-		log.Errorf("连通性检查失败: %v", err)
-		return err
-	}
-	log.Infof("连通性检查通过: %v", checker.Targets())
-
-	// dry-run 也把网卡扫描结果打出来，方便正式启动前确认白名单是否正确。
-	if o.lanDirect {
-		app.ReportNetwork(o.tunName, log)
-	}
+	log.Infof("探测到可访问国外的提供商: %s", px.Describe())
+	log.Infof("宿主工具将使用: http://%s", px.Addr())
 	return nil
 }
 
-// runCLI 命令行模式：日志照常输出，Ctrl+C 优雅退出。
+// runCLI 命令行模式：日志照常输出，Ctrl+C 优雅退出并还原宿主工具配置。
 func runCLI(o *options, log *platform.Logger) error {
-	cfg, err := buildConfig(o, log, false)
-	if err != nil {
-		return err
-	}
+	agent := app.NewHostAgent(buildHostConfig(o, log))
+	defer agent.Close()
 
-	// 所有后台协程都挂在这个组上：共享一个 context，退出时统一等待。
-	group := app.NewLifecycleGroup(context.Background(), log)
-	defer func() {
-		if leaked := group.Shutdown(3 * time.Second); len(leaked) > 0 {
-			log.Warnf("退出时仍有协程未结束: %v", leaked)
-		}
-	}()
-	ctx := group.Context()
-
-	// 本地控制口：普通权限的调用方可以请求优雅退出，不需要再提权。
-	if cs, cerr := app.StartControl(func() { group.Cancel() }, log); cerr != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cs, cerr := app.StartControl(func() { cancel() }, log); cerr != nil {
 		log.Warnf("控制口启动失败（不影响代理）: %v", cerr)
 	} else {
 		defer cs.Close()
 	}
 
-	// 信号监听协程：收到 Ctrl+C 只做一件事——取消 context。
-	// 真正的清理交给控制器串行执行，顺序才可控（先撤路由、再关网卡）。
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
-	group.Go("signal", func(runCtx context.Context) {
+	go func() {
 		select {
 		case s := <-sigCh:
 			log.Infof("收到信号 %s，开始优雅退出…", s)
-			// 取消注册后，再按 Ctrl+C 就恢复系统默认行为（进程直接结束，
-			// 由看门狗子进程兜底清理路由），不会卡住用户。
-			signal.Stop(sigCh)
-			group.Cancel()
-		case <-runCtx.Done():
+			cancel()
+		case <-ctx.Done():
 		}
-	})
+	}()
 
-	ctrl := app.New(cfg)
-	defer ctrl.Close()
-
-	if err := ctrl.Start(ctx); err != nil {
-		if ctx.Err() != nil {
-			log.Infof("启动过程被中断，已清理")
-			return nil
-		}
+	if err := agent.Start(ctx); err != nil {
 		return err
 	}
-
-	log.Infof("就绪。按 Ctrl+C 退出（会自动清理网卡与路由）")
+	log.Infof("就绪。按 Ctrl+C 退出（自动还原宿主工具配置）")
 	<-ctx.Done()
-
-	log.Infof("正在停止后台协程…")
-	if err := ctrl.Stop(); err != nil {
-		log.Warnf("清理时出错: %v", err)
+	if err := agent.Stop(); err != nil {
+		log.Warnf("还原时出错: %v", err)
 	}
-	log.Infof("[+] 路由已清理，网络安全退出")
+	log.Infof("[+] 宿主工具配置已还原")
 	return nil
 }
 
-// runTray 托盘模式。
-//
-// 线程模型：
-//
-//	主 goroutine  —— sysui.Run() 泵 Win32 消息，不做任何网络操作；
-//	UI 协程      —— 消费状态事件，重绘图标/菜单，处理退出；
-//	网络协程     —— app.Controller 内部的 actor，串行启停，绝不阻塞 UI。
+// runTray 托盘模式。控制面只维护宿主工具代理，不创建 TUN。
 func runTray(o *options, log *platform.Logger) error {
-	cfg, err := buildConfig(o, log, true)
-	if err != nil {
-		return err
-	}
+	agent := app.NewHostAgent(buildHostConfig(o, log))
+	defer agent.Close()
 
-	ctrl := app.New(cfg)
-	defer ctrl.Close()
+	u := ui.New(agent, log, false)
 
-	ui := ui.New(ctrl, log, true)
-
-	// 本地控制口：供任务/脚本请求优雅退出。
-	if cs, cerr := app.StartControl(func() { ui.Quit() }, log); cerr != nil {
+	if cs, cerr := app.StartControl(func() { u.Quit() }, log); cerr != nil {
 		log.Warnf("控制口启动失败（不影响代理）: %v", cerr)
 	} else {
 		defer cs.Close()
 	}
 
-	// 终端里 Ctrl+C 也要能退出（托盘模式下用户可能从控制台启动）。
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
-
 	sigDone := make(chan struct{})
 	defer close(sigDone)
 	go func() {
 		select {
 		case s := <-sigCh:
 			log.Infof("收到信号 %s，请求退出…", s)
-			ui.Quit()
+			u.Quit()
 		case <-sigDone:
 		}
 	}()
 
-	if err := ui.Run(); err != nil {
+	if err := u.Run(); err != nil {
 		showError(appTitle, "托盘运行失败: "+err.Error())
 		return err
 	}
 	return nil
+}
+
+// buildHostConfig 构建宿主工具代理配置；不使用任何 TUN 参数。
+func buildHostConfig(o *options, log *platform.Logger) app.HostConfig {
+	return app.HostConfig{
+		ProxyAddr: o.proxyAddr,
+		ProxyUser: o.user,
+		ProxyPass: o.pass,
+		Interval:  10 * time.Second,
+		Timeout:   o.timeout,
+		Log:       log,
+	}
 }

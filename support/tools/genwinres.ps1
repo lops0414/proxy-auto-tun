@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     重新生成 pxt.exe 的资源：UAC 清单 + 应用图标。
