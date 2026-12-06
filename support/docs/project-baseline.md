@@ -101,4 +101,9 @@
   浏览器走系统代理仍会被 pxt 间接影响。
 
 这些是当前实现与基线的差距，不是“已完成”。
+## 八、WSL 环境约束
 
+- WSL 必须保持 `networkingMode=mirrored` + `hostAddressLoopback=true`；
+- 禁止改 NAT：NAT 不支持 localhost 代理，会破坏 WSL 访问 Windows 127.0.0.1
+  的本地中转；
+- 该约束与 pxt 数据面同等硬性，排障时不得修改 WSL 网络配置。

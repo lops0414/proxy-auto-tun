@@ -142,3 +142,14 @@ pxt 只管理属于自己的资源：
 当前另一项违约（NATIVE-003）：全局 `/1` TUN 会捕获提供商进程自己的出站，
 环路防护轮询补排除存在时间窗，浏览器系统代理可能被间接影响；
 见 `support/docs/known-issues.md`。
+
+## 13. WSL 网络模式必须保持 mirrored（硬性）
+
+- **禁止**把 WSL 的 `networkingMode` 改为 `nat`；
+- **禁止**删除、覆盖或重写 DSH 生成的 `.wslconfig`
+  （`mirrored` + `[experimental] hostAddressLoopback=true`）；
+- 该配置是 WSL 内访问 Windows `127.0.0.1` 本地 HTTP 中转的前提；
+  NAT 模式下 WSL 不支持 localhost 代理，会破坏 DSH/WSL 中转；
+- 任何 WSL 网络实验必须先备份 `.wslconfig`、说明影响、取得明确同意，
+  实验结束立即恢复；不得把 NAT 作为解决方案写进文档；
+- 排障时 WSL 只读，不得改其网络模式/路由来规避 pxt 问题。

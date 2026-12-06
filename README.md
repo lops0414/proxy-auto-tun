@@ -408,3 +408,18 @@ pip / npm                             成功
 - 当前存在环路防护竞态 **NATIVE-003**：全局 `/1` 会捕获提供商进程自己的出站，
   轮询补排除有时间窗；浏览器系统代理访问部分国内站点可能失败/变慢。
   详见 [known-issues.md](support/docs/known-issues.md)。
+## 九、WSL 环境约束（硬性）
+
+本机 WSL 必须保持：
+
+```ini
+[wsl2]
+networkingMode=mirrored
+
+[experimental]
+hostAddressLoopback=true
+```
+
+**禁止改为 `networkingMode=nat`。** NAT 模式下 WSL 不支持 localhost 代理，
+会破坏 WSL → Windows `127.0.0.1` 的本地 HTTP 中转（DSH/WSL 依赖）。
+WSL 排障只读，不改网络模式/路由；任何实验先备份、取得同意、结束后恢复。
