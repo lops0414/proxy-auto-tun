@@ -423,16 +423,14 @@ hostAddressLoopback=true
 **禁止改为 `networkingMode=nat`。** NAT 模式下 WSL 不支持 localhost 代理，
 会破坏 WSL → Windows `127.0.0.1` 的本地 HTTP 中转（DSH/WSL 依赖）。
 WSL 排障只读，不改网络模式/路由；任何实验先备份、取得同意、结束后恢复。
-## 十、WSL 兜底加速（宿主工具）
+## 十、宿主工具直连提供商（动态探测）
 
-宿主 git / pip / npm / curl 等可通过 WSL 代理走 WSL 网络栈，作为国外慢工具的兜底：
+宿主 git / pip / npm / curl 等直接使用提供商本地代理，不经过 pxt，也不经过 WSL：
 
-- HTTP CONNECT: `127.0.0.1:1081`
-- SOCKS5: `127.0.0.1:1080`
+- 端口来自**只读**系统代理 `ProxyEnable` / `ProxyServer`，不写死；
+- `configure-host-proxy.ps1` 写入 git/pip/npm 配置和用户 `HTTP(S)_PROXY`；
+- `watch-host-proxy.ps1` 每 10 秒检测端口变化并刷新；
+- Startup 中的 `start-host-proxy.vbs` 隐藏启动，不需要管理员；
+- 浏览器仍走系统代理，不受影响。
 
-代理由 `support/bench/wsl-proxy.py` 提供，Startup 中的 VBS 隐藏启动；
-WSL 必须保持 mirrored + hostAddressLoopback，禁止改 NAT（见第九节）。
-详细配置与恢复见 [support/docs/wsl-proxy.md](support/docs/wsl-proxy.md)。
-
-这条路径绕过提供商白名单，只作宿主工具兜底，不改变浏览器系统代理，也不是
-NATIVE-003 的修复。
+详细说明与恢复步骤见 [support/docs/host-proxy.md](support/docs/host-proxy.md)。
