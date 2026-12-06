@@ -152,3 +152,17 @@ pxt ON/OFF 浏览器对照见 NATIVE-001：taobao/bilibili 只在 pxt ON 时失�
 - 浏览器打开 taobao/bilibili 在 pxt ON/OFF 下均可完成；
 - pxt 日志不再出现提供商出站的反复域名保留/排除竞态；
 - 不增加每流额外 TCP，不引入 relay。
+### 250ms 轮询实验（已回滚）
+
+把环路排除同步从 5s 健康检查改成 250ms 串行轮询后：
+
+```text
+baidu      TTFB 514ms / DCL 2456ms / Load 3962ms
+qq         TTFB 164ms
+taobao     TTFB 19136ms
+bilibili   TTFB 19401ms
+```
+
+技术性失败从 `ERR_CONNECTION_CLOSED` 变成 19 秒级慢，仍然不可接受；
+日志仍显示提供商出站先被 `tcp 域名保留` 捕获，再补排除路由。
+该实验已从代码回滚，不保留 250ms 轮询。
