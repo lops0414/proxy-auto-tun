@@ -37,3 +37,41 @@ native 数据面启用后，浏览器打开国内网站访问变慢。
 ### 备注
 
 本轮只记账，不做“猜测性修复”。任何改动前先复现并留下对比数据。
+## NATIVE-002 运行中换上游仍走 Stop+Start
+
+- 状态：OPEN
+- 严重度：P1
+- 违反：项目目标基线第 4 条
+- 位置：`app/upstream_watch.go`
+
+### 现象
+
+候选验证成功后执行：
+
+```go
+c.stop()
+c.start(context.Background())
+```
+
+`stop` 会清理 `pxtun0`、路由和 fake-IP/DNS 状态，`start` 再重建；在途连接被重置。
+这是 pxt 自己制造的架构性断流，不是 sing-box 残留。
+
+### 目标行为
+
+- `netstack` 暴露 `UpdateUpstream(addr)`；
+- 只替换出站 SOCKS5/HTTP 客户端目标；
+- TUN、路由、fake-IP/DNS 全部存活；
+- 旧连接保留到自然结束，新连接走新上游；
+- controller 在候选验证成功后调用它，不调用 `Stop+Start`。
+
+### 验收
+
+- `pxtun0` ifIndex 不变；
+- 路由表不重装；
+- 长连接切换瞬间不断；
+- 新连接成功；
+- TIME_WAIT 不翻倍。
+
+### 备注
+
+在实现并验收前，不允许在文档/提交里声称“上游切换已无断流”。

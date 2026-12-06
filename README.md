@@ -24,6 +24,24 @@ pxt 不修改系统代理、不修改上游端口。
 
 所以准确说法是：**已去掉 sing-box 运行时，数据面自主可控；不是“零第三方依赖/从零实现 TCP/IP”。**
 
+### 当前阶段唯一目标基线
+
+完整基线见 [support/docs/project-baseline.md](support/docs/project-baseline.md)。当前只做五件事：
+
+1. **浏览器走系统代理，pxt 不管**；不改系统代理、不做浏览器集成；
+2. **pxt 只管不吃系统代理的程序**：git / pip / npm / go / docker 等；
+3. **TUN 常驻，别乱拆**：启动早期创建；上游不可用时只读系统代理地址预建；
+   恢复时只恢复连接，不重建网卡/路由；
+4. **上游换了别断**：候选验证成功后调用 `UpdateUpstream(addr)`，
+   不销毁 TUN、不重装路由、不重建 fake-IP/DNS；在途连接自然结束；
+   **禁止用 `Stop+Start` 处理上游切换**；
+5. **连接级兜底**：超时/重试/健康检查；不是 relay，不增加每流 TCP。
+
+当前代码差距：`app/upstream_watch.go` 仍用 `Stop+Start` 切换上游，见
+[support/docs/known-issues.md](support/docs/known-issues.md) 的 NATIVE-002；
+本 README 描述的是目标行为，不把未实现的 `UpdateUpstream` 写成已完成。
+
+
 
 ## 一、当前架构
 
@@ -92,8 +110,8 @@ pxt 的 TUN 负责其他不吃系统代理的程序。这是刻意的共存设�
         ┌───────┴────────┐
        成功              失败
         │                 │
-   切换数据面        不切换、不扫描
-   更新基线          同一候选 60 秒内不重试
+   UpdateUpstream    不切换、不扫描
+   （目标行为）       同一候选 60 秒内不重试
 ```
 
 约束：
@@ -169,8 +187,9 @@ pxt 启动时如果上游端口暂时没在监听，会**只读**系统代理地
 但实测每连接会变成 **sing-box → relay → 上游** 两条 TCP，TIME_WAIT 直接翻倍，
 默认 16K 动态端口很快耗尽，出现 `Only one usage of each socket address` 和更严重的断流。
 
-**项目规则：禁止 relay / 本地热转发。** 上游端口变化时直接重启数据面，
-只通过缓存、监听端口枚举、端口事件驱动、候选者探测和子进程自动重启来减少影响；
+**项目规则：禁止 relay / 本地热转发。** 上游端口变化时**不得用 `Stop+Start`**；
+候选验证成功后只调用 `UpdateUpstream(addr)`，保持 TUN、路由、fake-IP/DNS 存活。
+只有 TUN 参数/协议栈变更或进程硬重启才允许重建，并提前告知会重置在途连接。
 任何“零重启切换”方案都必须先证明不会增加每流本地连接数，并取得明确同意。
 
 正常 stop 和强杀清理均已实测；异常退出由 watchdog 兜底，但 watchdog 自身失败时仍可能残留，需要管理员检查。
