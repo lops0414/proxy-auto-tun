@@ -34,9 +34,36 @@ native 数据面启用后，浏览器打开国内网站访问变慢。
 4. 若确认进 TUN，先测降低/取消 150ms 首包等待的 A/B；
 5. 若确认走系统代理，转查提供商国内路由，不改 pxt。
 
-### 备注
+### 复核结果（2026-12-06）
 
-本轮只记账，不做“猜测性修复”。任何改动前先复现并留下对比数据。
+浏览器 headless Edge 经系统代理，pxt ON/OFF 对照：
+
+```text
+pxt ON:
+  baidu   TTFB 159ms / DCL 798ms
+  qq      TTFB 351ms / DCL 未捕获
+  taobao  ERR_CONNECTION_CLOSED
+  bilibili ERR_CONNECTION_CLOSED
+
+pxt OFF:
+  baidu   TTFB 202ms / DCL 749ms / Load 2072ms
+  qq      TTFB 837ms / DCL 1866ms / Load 5800ms
+  taobao  TTFB 81ms  / DCL 800ms / Load 4720ms
+  bilibili TTFB 286ms / DCL 1131ms / Load 1731ms
+```
+
+- 浏览器本身没有出现 `www.baidu.com` 的 `tcp 域名保留`，说明浏览器主连接走系统代理，
+  不是直接进 TUN；
+- 150ms 首包等待/SNI 嗅探不是本次差异主因（baidu/qq 的 pxt ON 数据并不更慢）；
+- **pxt ON 时 taobao/bilibili 失败、OFF 时正常**，说明 pxt 仍影响了浏览器链路；
+- pxt 日志出现提供商出站被反复 `tcp 域名保留`、随后才加入排除，
+  指向 NATIVE-003 的环路防护竞态。
+
+### 结论
+
+NATIVE-001 不是“浏览器进 TUN + SNI 慢”，而是 **提供商进程出站被 TUN 捕获** 的竞态；
+见 NATIVE-003。
+
 ## NATIVE-002 运行中换上游仍走 Stop+Start
 
 - 状态：OPEN
@@ -75,3 +102,53 @@ c.start(context.Background())
 ### 备注
 
 在实现并验收前，不允许在文档/提交里声称“上游切换已无断流”。
+## NATIVE-003 环路防护竞态：提供商出站被 TUN 捕获
+
+- 状态：OPEN
+- 严重度：P1
+- 关联：NATIVE-001
+- 位置：`app/machine.go` 的 `syncExcludes` / `netstack` TUN 全局 `/1` 路由
+
+### 现象
+
+TUN 的 `/1` 路由是全局的，提供商进程自己的出站连接也会进入 TUN。
+环路防护依赖 `RemoteAddrs(proxyPID)` 轮询，把提供商当前远端地址加入直连排除表；
+但轮询间隔约 5 秒，提供商新建连接的目标 IP 在加入排除前会先被 pxt 抓进 TUN，
+造成：
+
+- pxt 对提供商出站反复做 `tcp 域名保留`；
+- 随后才出现“环路防护: 排除代理服务器”；
+- 期间浏览器（走系统代理）出现慢、重试或 `ERR_CONNECTION_CLOSED`。
+
+### 证据
+
+pxt 日志：
+
+```text
+tcp 域名保留: 106.3.18.211 -> remotedesktop-api-cn.allawntech.com
+... 重复多次 ...
+路由: 直连网段 106.3.18.211/32 -> 接口 19
+环路防护: 排除代理服务器 106.3.18.211
+```
+
+pxt ON/OFF 浏览器对照见 NATIVE-001：taobao/bilibili 只在 pxt ON 时失败。
+
+### 目标行为
+
+- 提供商进程的出站流量必须在 TUN 层之外（按进程/套接字排除），
+  不能依赖“发现远端 IP 后补路由”的轮询；
+- 不允许用 relay/本地转发给提供商出站兜底；
+- 不允许修改提供商进程/端口/设置；
+- 修复后浏览器经系统代理的站点在 pxt ON/OFF 下行为一致。
+
+### 候选方案（需证明不增加每流 TCP）
+
+1. WFP 按进程 ID 排除提供商出站（最彻底，但需要内核/WFP 权限）；
+2. 更快的套接字/远端地址同步（只能缓解竞态，不能根治）；
+3. 在 TUN 层按源进程识别并绕过（需要 Windows 进程/端口映射，仍需谨慎）。
+
+### 验收
+
+- 浏览器打开 taobao/bilibili 在 pxt ON/OFF 下均可完成；
+- pxt 日志不再出现提供商出站的反复域名保留/排除竞态；
+- 不增加每流额外 TCP，不引入 relay。

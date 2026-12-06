@@ -139,6 +139,6 @@ pxt 只管理属于自己的资源：
 当前代码债务：`app/upstream_watch.go` 仍用 `c.stop(); c.start()` 切换上游，
 违反第 4 条；见 `support/docs/known-issues.md` 的 NATIVE-002，后续必须改为
 `UpdateUpstream` 并完成验收。
-
-
-
+当前另一项违约（NATIVE-003）：全局 `/1` TUN 会捕获提供商进程自己的出站，
+环路防护轮询补排除存在时间窗，浏览器系统代理可能被间接影响；
+见 `support/docs/known-issues.md`。

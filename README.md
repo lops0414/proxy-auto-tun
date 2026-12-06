@@ -405,3 +405,6 @@ pip / npm                             成功
 - 浏览器继续使用系统代理，不经过 pxt TUN；这是当前明确的共存方案。
 - 系统 DNS 返回真实 IP 时依赖 TLS SNI / HTTP Host 嗅探；直接 IP、ECH 或非 TLS/HTTP 流量没有域名可还原。
 - 停止数据面时会清理 `pxtun0`；正常 stop 与手动强杀后的清理均已实测通过。
+- 当前存在环路防护竞态 **NATIVE-003**：全局 `/1` 会捕获提供商进程自己的出站，
+  轮询补排除有时间窗；浏览器系统代理访问部分国内站点可能失败/变慢。
+  详见 [known-issues.md](support/docs/known-issues.md)。
