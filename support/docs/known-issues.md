@@ -196,3 +196,20 @@ Windows 没有能把提供商进程出站从全局 TUN 中剥离出来的路线�
 - 接受 NATIVE-003 的偶发慢/失败，保留目标 IP 排除兜底；
 - 或调整产品架构（例如不再做全局 TUN、改成按应用分流），而不是在 TUN 内打补丁；
 - 任何新方案必须先证明不增加每流 TCP，再讨论驱动与签名。
+## WFP PERMIT 实测（2026-12-06）
+
+按“ALE_AUTH_CONNECT_V4 + FWP_ACTION_PERMIT”方案做了独立工具实测：
+
+- VS 18 + Windows SDK 22621 编译 `support/bench/wfp-permit-test.c`；
+- 通过已提权的 pxt 启动，成功添加过滤器：
+  `PERMIT filter added: id=406399 app=C:\Windows\System32\curl.exe`；
+- 过滤器存活期间执行：
+  `curl --noproxy '*' https://example.com/` → 200；
+- pxt 仍记录：
+  `tcp 域名保留: 172.66.147.243 -> example.com`。
+
+结论：**WFP `FWP_ACTION_PERMIT` 只影响 WFP 自身的 permit/block 决策，不改变 Windows 路由选择。**
+pxt 的 `/1` 是路由劫持，不是 WFP 重定向，因此 PERMIT 过滤器无法把提供商/应用从 TUN 里“放行”出去。
+这条路不能消除 NATIVE-003 竞态；不再作为候选。
+
+测试工具源码保留在 `support/bench/wfp-permit-test.c`，仅作诊断，不作为生产代码。
