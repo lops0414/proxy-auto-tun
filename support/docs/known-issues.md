@@ -213,3 +213,19 @@ pxt 的 `/1` 是路由劫持，不是 WFP 重定向，因此 PERMIT 过滤器无
 这条路不能消除 NATIVE-003 竞态；不再作为候选。
 
 测试工具源码保留在 `support/bench/wfp-permit-test.c`，仅作诊断，不作为生产代码。
+## WinDivert 路线受阻（2026-12-06）
+
+尝试官方 `WinDivert-2.2.2-A.zip`：
+
+```text
+下载成功: 405137 bytes
+Expand-Archive 失败:
+Operation did not complete successfully because the file contains
+a virus or potentially unwanted software.
+```
+
+Windows Defender 将 WinDivert 包按 PUA/病毒拦截，未解压出 DLL/SYS。
+不擅自关闭 Defender、不加白名单；这需要用户安全策略决策。
+
+同时本机 `UEFISecureBootEnabled=1`，自研 test-signed 驱动也无法加载。
+因此在当前安全策略下，NDIS/WFP 内核路线和 WinDivert 路线都不可执行。
